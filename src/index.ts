@@ -157,12 +157,14 @@ export type Load = (env: Env, waitUntil?: (p: Promise<unknown>) => void) => Prom
 export type LoadStats = (env: Env, waitUntil?: (p: Promise<unknown>) => void) => Promise<MeshTable>;
 
 const openedSaturation = new Map<string, LoadSaturation>();
-const saturationFromQueria = ({ STATS_DATASET, DATA_GATEWAY: gateway }: Env): LoadSaturation => {
+const saturationFromQueria = ({
+  STATS_DATASET,
+  DATA_GATEWAY: gateway,
+  QUERIA_TOKEN,
+}: Env): LoadSaturation => {
   const open =
     openedSaturation.get(STATS_DATASET) ??
-    fromSaturationDataset(STATS_DATASET, {
-      fetch: gateway ? (input, init) => gateway.fetch(input, init) : fetch,
-    });
+    fromSaturationDataset(STATS_DATASET, httpOptionsOf(gateway, QUERIA_TOKEN));
   openedSaturation.set(STATS_DATASET, open);
   return open;
 };
@@ -238,7 +240,7 @@ export const makeApp = (
   app.use("*", cors({ origin: "*", allowMethods: ["GET", "POST"] }));
 
   // API キーと Origin を照合し、回数の上限を数える (src/keys.ts)。経路タイルを読む前に断る。
-  // 道ごとの受けるメソッド (所要時間は POST、到達圏は GET) 以外は 405、無い道は 404 で返すので、照合せず回数にも数えない
+  // 道ごとの受けるメソッド以外は 405、無い道は 404 で返すので、照合せず回数にも数えない
   const ACCEPTED: Record<string, string[] | undefined> = {
     "/v1/stats": ["GET", "HEAD", "POST"],
     "/v1/threshold": ["GET", "HEAD"],
@@ -258,7 +260,7 @@ export const makeApp = (
   const Source = z
     .object({
       dataset: z.string(),
-      version: z.string().openapi({ description: "答えに使った経路タイルのバージョン" }),
+      version: z.string().openapi({ description: "答えに使ったデータセットのバージョン" }),
       attribution: z
         .array(z.string())
         .openapi({ description: "出典の表示。結果を公開するときは一緒に表示する" }),
@@ -350,11 +352,14 @@ export const makeApp = (
     table: MeshTable,
     area: MultiPolygon,
     asked: Stat[],
-    rowsOf: (codes: string[]) => Promise<MeshRow[]> = table.rows,
+    rowsOf: (codes: string[], withPercentile: boolean) => Promise<MeshRow[]> = table.rows,
   ) => {
     const shares = meshShares(area, 250);
     const [rows, points] = await Promise.all([
-      rowsOf(shares.map((s) => s.code)),
+      rowsOf(
+        shares.map((s) => s.code),
+        asked.includes("meshes"),
+      ),
       asked.includes("facilities") ? table.points(edgeMeshes(shares)) : [],
     ]).catch(unavailable);
     const source = (attribution: string[]) => ({
@@ -859,6 +864,9 @@ export const makeApp = (
         stats: Stats,
       }),
       source: Source,
+      routing_source: Source.optional().openapi({
+        description: "walk・car のときだけ。到達圏の計算に使った経路タイルの出典",
+      }),
     })
     .openapi("Threshold");
 
@@ -939,7 +947,7 @@ export const makeApp = (
       from: number,
       last: boolean,
     ): Promise<Found | undefined> => {
-      const rowsOf = cachedRows(table);
+      const rowsOf = cachedRows(table, asked.includes("meshes"));
       const valueAt = async (step: number) => {
         const shares = meshShares(areaAt(step), 250);
         const rows = await rowsOf(shares.map((s) => s.code)).catch(unavailable);
@@ -963,6 +971,7 @@ export const makeApp = (
       const loaded = await load(c.env, waitUntilOf(c)).catch((e: unknown) => {
         throw new Unavailable("経路タイルを読めません", { cause: e });
       });
+      routesVersion = loaded.version;
       return budget(
         memoryOf(travel, searchMinutes),
         async () => {
@@ -982,6 +991,7 @@ export const makeApp = (
         waitUntilOf(c),
       );
     };
+    let routesVersion: string | undefined;
     const run = async (): Promise<Found | undefined> => {
       if (mode === "circle")
         return search(
@@ -1023,6 +1033,13 @@ export const makeApp = (
           stats: found,
         },
         source: statsSource(c.env, table, asked),
+        ...(routesVersion && {
+          routing_source: {
+            dataset: c.env.DATASET,
+            version: routesVersion,
+            attribution: ATTRIBUTION,
+          },
+        }),
       },
       200,
       { "Content-Type": "application/geo+json", "Cache-Control": "private, max-age=3600" },
@@ -1315,7 +1332,7 @@ export const makeApp = (
   <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Queria Routes API</title>
+  <title>Queria Analytics API</title>
   </head>
   <body>
   <script id="api-reference" data-url="/openapi.json"></script>

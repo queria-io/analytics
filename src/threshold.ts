@@ -26,12 +26,15 @@ export const firstReaching = async (
   return narrow(...found);
 };
 
-/** 読んだメッシュの行を覚えておき、まだ読んでいないメッシュだけを読む。広げた範囲は前の範囲を含むので、読み直しが無い */
-export const cachedRows = (table: MeshTable) => {
+/**
+ * 読んだメッシュの行を覚えておき、まだ読んでいないメッシュだけを読む。広げた範囲は前の範囲を含むので、読み直しが無い。
+ * withPercentile が true ならパーセンタイルの列も読む (最後に meshes を返すとき)
+ */
+export const cachedRows = (table: MeshTable, withPercentile = false) => {
   const read = new Map<string, MeshRow | undefined>();
   return async (codes: string[]): Promise<MeshRow[]> => {
     const missing = codes.filter((c) => !read.has(c));
-    const rows = await table.rows(missing);
+    const rows = await table.rows(missing, withPercentile);
     for (const c of missing) read.set(c, undefined);
     for (const r of rows) read.set(r.mesh_code, r);
     return codes.flatMap((c) => read.get(c) ?? []);

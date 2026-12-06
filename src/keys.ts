@@ -1,6 +1,6 @@
 // API キーの照合。queria.io の照合の Worker (queria-api-keys) を service binding (KEYS) で呼び、
 // 無効なキー・登録していない Origin・上限は、データを読む前に断る。
-// geocoder・places-search・company-resolver・profile・routes に同じファイルを置く
+// geocoder・places-search・company-resolver・profile・routes・analytics に同じファイルを置く
 //
 // キーは `key` の問い合わせか `Authorization: Bearer` で受ける。キーなしの呼び出しは試用として
 // IP ごとに数える。KEYS が無いとき (pnpm dev・試験) は照合しない

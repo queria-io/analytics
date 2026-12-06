@@ -18,12 +18,13 @@ const load: Load = async () => ({ version: "routes-20261202-abcdef12", network: 
 let read = 0;
 const loadStats: LoadStats = async () => ({
   version: "area_profile-20261202-abcdef12",
-  rows: async (codes) => {
+  rows: async (codes, withPercentile) => {
     read += codes.length;
     return codes.map((mesh_code) => ({
       mesh_code,
       census_population: 100n,
       census_households: 40n,
+      ...(withPercentile && { census_population_pct_national: 50 }),
     }));
   },
   points: async () => [],
@@ -38,6 +39,7 @@ type Body = {
     [key: string]: unknown;
   };
   source: unknown;
+  routing_source?: unknown;
   error: { code: string; message: string };
 };
 const json = async (res: Response) => (await res.json()) as Body;
@@ -242,7 +244,10 @@ describe("GET /v1/threshold", () => {
     expect(body.properties).toMatchObject({ mode: "walk", reached: true, slope: true });
     expect(minutes).toBeGreaterThan(0);
     expect(body.properties.stats.census.population).toBeGreaterThanOrEqual(100);
-    expect(body.properties.stats.meshes).toBeDefined();
+    expect(body.properties.stats.meshes?.[0]).toMatchObject({
+      percentile: { population: { national: 50 } },
+    });
+    expect(body.routing_source).toMatchObject({ dataset: "queria/routes" });
     expect(body.geometry.coordinates.length).toBe(1);
     // 道は東西に 2km ずつ (徒歩 25 分) なので、それより遠くは広がらない
     const far = await get("value=100000000");
