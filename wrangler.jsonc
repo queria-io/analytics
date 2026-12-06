@@ -1,0 +1,25 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "queria-analytics",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-12-01",
+  "account_id": "57c6a116efc637fc3f21d0affea15508",
+  // analytics.queria.io で出す。workers.dev は計測用に残す
+  "workers_dev": true,
+  "routes": [{ "pattern": "analytics.queria.io", "custom_domain": true }],
+  "preview_urls": true,
+  "vars": {
+    // 到達圏の経路タイル。data.queria.io/datasets/queria/routes/ の refs/heads/main が指すバージョンを読む (src/source.ts)
+    "DATASET": "queria/routes",
+    // 250m メッシュの人口・施設・業種。profile.mesh_250m などを読む (src/stats.ts・src/saturation.ts)
+    "STATS_DATASET": "queria/area_profile",
+  },
+  // data.queria.io は同じゾーンの Worker route なので、fetch ではなくサービスバインディングで呼ぶ。
+  // entrypoint の Internal は Queria の API の Worker 用の入口で、トークンなしで公開データを読める
+  "services": [
+    { "binding": "DATA_GATEWAY", "service": "queria-data-gateway", "entrypoint": "Internal" },
+    // API キーの照合と回数の上限 (src/keys.ts)。queria.io の queria-api-keys
+    { "binding": "KEYS", "service": "queria-api-keys" },
+  ],
+  "observability": { "enabled": true, "head_sampling_rate": 1, "issues": { "enabled": true } },
+}

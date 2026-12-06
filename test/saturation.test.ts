@@ -1,0 +1,275 @@
+import { meshCell, meshCode } from "@queria-io/routes";
+import { describe, expect, it } from "vitest";
+
+import { cellsWithin, type SaturationTable, rankSaturation } from "../src/saturation";
+import { makeApp } from "../src/index";
+
+const CENTER = { lng: 139.3952, lat: 35.6713 };
+const cell = meshCell(250);
+/** 中心から東へ i 個、北へ j 個ずれた 250m メッシュの中心 */
+const at = (i: number, j: number) => ({
+  lng: (Math.floor(CENTER.lng / cell.lng) + i + 0.5) * cell.lng,
+  lat: (Math.floor(CENTER.lat / cell.lat) + j + 0.5) * cell.lat,
+});
+const codeAt = (i: number, j: number) => {
+  const p = at(i, j);
+  return meshCode([Math.floor(p.lng / cell.lng), Math.floor(p.lat / cell.lat)], 250);
+};
+
+describe("cellsWithin", () => {
+  it("keeps the meshes whose centers are within the radius", () => {
+    expect(cellsWithin(at(0, 0), 100)).toHaveLength(1);
+    // 東西 281m・南北 231m 隣のメッシュまで入る
+    expect(cellsWithin(at(0, 0), 300)).toHaveLength(5);
+  });
+});
+
+describe("rankSaturation", () => {
+  // 西 (-4, 0) に 1,000 人と店 2 件、東 (4, 0) に 1,000 人で店なし、中心に 100 人
+  const demand = new Map([
+    [codeAt(-4, 0), 1000],
+    [codeAt(4, 0), 1000],
+    [codeAt(0, 0), 100],
+  ]);
+  const stores = [0, 1].map(() => ({
+    mesh_code: codeAt(-4, 0),
+    longitude: at(-4, 0).lng,
+    latitude: at(-4, 0).lat,
+  }));
+  const options = {
+    targets: cellsWithin(at(0, 0), 1500),
+    catchment: 500,
+    minDemand: 0,
+    nationalPerStore: 250,
+  };
+
+  it("ranks meshes by demand per store after one more store", () => {
+    const ranked = rankSaturation(options, demand, stores);
+
+    expect(ranked.map((m) => m.mesh_code)).toEqual([codeAt(4, 0), codeAt(-4, 0), codeAt(0, 0)]);
+    expect(ranked[0]).toMatchObject({
+      rank: 1,
+      demand: 1000,
+      stores: 0,
+      per_store: null,
+      per_store_after_entry: 1000,
+      national_ratio: 4,
+    });
+    expect(ranked[1]).toMatchObject({
+      demand: 1000,
+      stores: 2,
+      per_store: 500,
+      per_store_after_entry: 333,
+    });
+  });
+
+  it("counts demand and stores across the edge of the area", () => {
+    // 範囲は中心のメッシュだけでも、商圏は 4 つ西 (1,124m) の人と店を数える
+    const ranked = rankSaturation(
+      { ...options, targets: cellsWithin(at(0, 0), 100), catchment: 1200 },
+      demand,
+      stores,
+    );
+
+    expect(ranked).toEqual([expect.objectContaining({ demand: 2100, stores: 2 })]);
+  });
+
+  it("drops meshes below min_demand", () => {
+    const ranked = rankSaturation({ ...options, minDemand: 500 }, demand, stores);
+
+    expect(ranked.map((m) => m.mesh_code)).not.toContain(codeAt(0, 0));
+  });
+});
+
+const table: SaturationTable = {
+  version: "area_profile-20261202-abcdef12",
+  demand: async (codes) => new Map(codes.includes(codeAt(0, 0)) ? [[codeAt(0, 0), 1200]] : []),
+  // 58 の店が中心に 1 件、7671 の店が中心に 1 件
+  stores: async (_codes, industries) =>
+    ["58", "7671"]
+      .filter((code) => industries.includes(code))
+      .map(() => ({ mesh_code: codeAt(0, 0), longitude: CENTER.lng, latitude: CENTER.lat })),
+  industries: async (codes) =>
+    new Map(
+      [
+        ["58", "飲食料品小売業", 300],
+        ["7671", "喫茶店", 100],
+      ]
+        .filter(([code]) => codes.includes(String(code)))
+        .map(([code, name, count]) => [
+          String(code),
+          {
+            industry_code: String(code),
+            industry_name: String(name),
+            facility_count: Number(count),
+            population: 120_000,
+            population_under_15: 15_000,
+            population_15_64: 70_000,
+            population_65_over: 35_000,
+            households: 55_000,
+          },
+        ]),
+    ),
+};
+const app = makeApp(
+  async () => {
+    throw new Error("unused");
+  },
+  undefined,
+  () => async () => table,
+);
+const env = { DATASET: "queria/routing", STATS_DATASET: "queria/area_profile" };
+const get = (query: string) => app.request(`/v1/saturation?${query}`, {}, env);
+
+describe("GET /v1/saturation", () => {
+  it("returns the ranked meshes with the national value", async () => {
+    const res = await get(`lng=${CENTER.lng}&lat=${CENTER.lat}&industry=58`);
+    const body = (await res.json()) as Record<string, unknown>;
+
+    expect(res.status).toBe(200);
+    expect(body).toMatchObject({
+      industries: [{ code: "58", name: "飲食料品小売業" }],
+      demand: "population",
+      radius_m: 2000,
+      catchment_m: 1000,
+      national: { demand: 120_000, stores: 300, per_store: 400 },
+      total: 1,
+      meshes: [
+        { rank: 1, demand: 1200, stores: 1, per_store_after_entry: 600, national_ratio: 1.5 },
+      ],
+      source: { dataset: "queria/area_profile", version: "area_profile-20261202-abcdef12" },
+    });
+  });
+
+  it("counts the stores of several industries as one set of competitors", async () => {
+    const res = await get(`lng=${CENTER.lng}&lat=${CENTER.lat}&industry=58,7671`);
+
+    expect(await res.json()).toMatchObject({
+      industries: [
+        { code: "58", name: "飲食料品小売業" },
+        { code: "7671", name: "喫茶店" },
+      ],
+      national: { demand: 120_000, stores: 400, per_store: 300 },
+      meshes: [{ stores: 2, per_store_after_entry: 400 }],
+    });
+  });
+
+  it("rejects repeated or nested industries", async () => {
+    const q = `lng=${CENTER.lng}&lat=${CENTER.lat}&industry=`;
+    expect((await get(`${q}58,58`)).status).toBe(400);
+    expect((await get(`${q}58,5811`)).status).toBe(400);
+    expect(
+      (await get(`${q}${Array.from({ length: 11 }, (_, i) => 60 + i).join(",")}`)).status,
+    ).toBe(400);
+    expect((await get(`${q}58,99`)).status).toBe(404);
+  });
+
+  it("rejects unknown industries and too wide areas", async () => {
+    expect((await get(`lng=${CENTER.lng}&lat=${CENTER.lat}&industry=99`)).status).toBe(404);
+    expect((await get(`lng=${CENTER.lng}&lat=${CENTER.lat}&industry=5`)).status).toBe(400);
+    expect((await get(`lng=${CENTER.lng}&lat=${CENTER.lat}&industry=767`)).status).toBe(400);
+    expect((await get(`lng=${CENTER.lng}&lat=${CENTER.lat}&industry=7699`)).status).toBe(404);
+    expect(
+      (await get(`lng=${CENTER.lng}&lat=${CENTER.lat}&industry=58&radius_m=6000`)).status,
+    ).toBe(400);
+  });
+
+  it("reads the stores in the meshes just outside radius_m + catchment_m", async () => {
+    // (1, 1) のメッシュの北東の隅の店は、隣の (2, 2) のメッシュにある。(2, 2) の中心は地点から 727m で、
+    // radius_m + catchment_m (650m) より外でも、店は (1, 1) の中心から 182m なので数える
+    const corner = {
+      lng: (Math.floor(CENTER.lng / cell.lng) + 2) * cell.lng + 1e-7,
+      lat: (Math.floor(CENTER.lat / cell.lat) + 2) * cell.lat + 1e-7,
+    };
+    const edge = makeApp(
+      async () => {
+        throw new Error("unused");
+      },
+      undefined,
+      () => async () => ({
+        ...table,
+        demand: async (codes) =>
+          new Map(codes.includes(codeAt(1, 1)) ? [[codeAt(1, 1), 1000]] : []),
+        stores: async (codes) =>
+          codes.includes(codeAt(2, 2))
+            ? [{ mesh_code: codeAt(2, 2), longitude: corner.lng, latitude: corner.lat }]
+            : [],
+      }),
+    );
+    const { lng, lat } = at(0, 0);
+    const res = await edge.request(
+      `/v1/saturation?lng=${lng}&lat=${lat}&industry=58&radius_m=400&catchment_m=250&min_demand=0`,
+      {},
+      env,
+    );
+    const body = (await res.json()) as Record<string, unknown>;
+
+    expect(body).toMatchObject({ meshes: [{ mesh_code: codeAt(1, 1), stores: 1 }] });
+  });
+
+  it("answers only GET and POST", async () => {
+    const res = await app.request("/v1/saturation", { method: "PUT" }, env);
+    expect(res.status).toBe(405);
+    expect(res.headers.get("Allow")).toBe("GET, POST");
+  });
+});
+
+describe("POST /v1/saturation", () => {
+  // 市区町村は中心のメッシュと東隣のメッシュの 2 つ
+  const cityApp = makeApp(
+    async () => {
+      throw new Error("unused");
+    },
+    async () => ({
+      version: "area_profile-20261202-abcdef12",
+      rows: async () => [],
+      points: async () => [],
+      cityMeshes: async (code) => (code === "13212" ? [codeAt(0, 0), codeAt(1, 0)] : []),
+    }),
+    () => async () => table,
+  );
+  const post = (body: unknown) =>
+    cityApp.request(
+      "/v1/saturation",
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+        headers: { "Content-Type": "application/json" },
+      },
+      env,
+    );
+  const box = (d: number): [number, number][] => [
+    [CENTER.lng - d, CENTER.lat - d],
+    [CENTER.lng + d, CENTER.lat - d],
+    [CENTER.lng + d, CENTER.lat + d],
+    [CENTER.lng - d, CENTER.lat + d],
+    [CENTER.lng - d, CENTER.lat - d],
+  ];
+  const ranked = { meshes: [{ mesh_code: codeAt(0, 0), demand: 1200, stores: 1 }], total: 1 };
+
+  it("takes a circle like GET", async () => {
+    const res = await post({ center: CENTER, radius_m: 2000, industry: "58" });
+    expect(await res.json()).toMatchObject({ center: CENTER, radius_m: 2000, ...ranked });
+  });
+
+  it("takes a polygon such as an isochrone", async () => {
+    const res = await post({ area: { type: "Polygon", coordinates: [box(0.01)] }, industry: "58" });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject(ranked);
+  });
+
+  it("takes a city code and ranks its meshes", async () => {
+    const res = await post({ city_code: "13212", industry: "58" });
+    expect(await res.json()).toMatchObject({ city_code: "13212", ...ranked });
+    expect((await post({ city_code: "99999", industry: "58" })).status).toBe(404);
+  });
+
+  it("takes exactly one area", async () => {
+    expect((await post({ industry: "58" })).status).toBe(400);
+    expect(
+      (await post({ city_code: "13212", center: CENTER, radius_m: 500, industry: "58" })).status,
+    ).toBe(400);
+    // 10km の円は 250m メッシュが 4,000 個を超える
+    expect((await post({ center: CENTER, radius_m: 10_000, industry: "58" })).status).toBe(400);
+  });
+});
