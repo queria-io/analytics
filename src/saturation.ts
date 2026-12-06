@@ -1,0 +1,263 @@
+// 需要に対して店が少ない地域 (/v1/saturation)。範囲の中の 250m メッシュごとに、メッシュの中心から catchment_m 以内の
+// 需要 (国勢調査の人口など) と同じ業種の店の数を数え、「もう 1 店出したときの 1 店あたりの需要」で並べる。
+// 客も店も市区町村の境を越えて数える。需要は Queria の area_profile データセットの profile.mesh_250m、
+// 店は profile.mesh_250m_facility、全国の 1 店あたりの需要は profile.industry を読む
+import {
+  type HttpOptions,
+  httpStore,
+  openParquet,
+  openRef,
+  readRows as readParquetRows,
+  tableFiles,
+  type Version,
+} from "@queria-io/fdl-js";
+import { type Cell, meshCell, meshCode, type MultiPolygon } from "@queria-io/routes";
+
+import { Unavailable, versionName } from "./source";
+import { FACILITY_TABLE, insideOf, MESH_TABLE, readRows } from "./stats";
+
+export const INDUSTRY_TABLE = "profile.industry";
+
+/** 需要に選べる profile.mesh_250m の列。応答と profile.industry では census_ を外した名前 */
+export const DEMANDS = [
+  "population",
+  "population_under_15",
+  "population_15_64",
+  "population_65_over",
+  "households",
+] as const;
+export type Demand = (typeof DEMANDS)[number];
+
+/** 店 1 件 */
+export type Store = { mesh_code: string; longitude: number; latitude: number };
+
+/** 業種ごとの全国の店の数と、全国の需要の合計 (profile.industry の 1 行) */
+export type Industry = {
+  industry_code: string;
+  industry_name: string;
+  facility_count: number;
+} & Record<Demand, number>;
+
+export type SaturationTable = {
+  version: string;
+  /** メッシュコードの需要。行の無いメッシュは返さない */
+  demand: (codes: string[], demand: Demand) => Promise<Map<string, number | null>>;
+  /** メッシュコードの、業種 (産業分類の中分類 2 桁か細分類 4 桁) のどれかに当たる店 */
+  stores: (codes: string[], industries: string[]) => Promise<Store[]>;
+  /** 業種の全国の値。表に無い業種は入らない */
+  industries: (codes: string[]) => Promise<Map<string, Industry>>;
+};
+
+export type LoadSaturation = (
+  waitUntil?: (p: Promise<unknown>) => void,
+) => Promise<SaturationTable>;
+
+/** 250m メッシュの格子 (経度・緯度を大きさで割って切り捨てたもの) */
+const CELL = meshCell(250);
+const M_PER_DEG_LAT = 110_574;
+const mPerDegLng = (lat: number) => 111_320 * Math.cos((lat * Math.PI) / 180);
+
+const cellOf = (lng: number, lat: number): Cell => [
+  Math.floor(lng / CELL.lng),
+  Math.floor(lat / CELL.lat),
+];
+const centerOf = ([cx, cy]: Cell) => ({ lng: (cx + 0.5) * CELL.lng, lat: (cy + 0.5) * CELL.lat });
+
+/** 地点を原点にした平面の距離 (m)。数 km の範囲なので正距円筒で近似する */
+const distance = (a: { lng: number; lat: number }, b: { lng: number; lat: number }) =>
+  Math.hypot((a.lng - b.lng) * mPerDegLng(a.lat), (a.lat - b.lat) * M_PER_DEG_LAT);
+
+/**
+ * 250m メッシュの中心から隅までの距離 (m) の上限。南の端 (北緯 20 度) で 200m。位置が地点から r m 以内の店は、
+ * 中心が r + この値以内のメッシュにある
+ */
+export const HALF_DIAGONAL_M = 200;
+
+/** 中心が地点から radius m 以内にある 250m メッシュ */
+export const cellsWithin = (center: { lng: number; lat: number }, radius: number): Cell[] => {
+  const [cx, cy] = cellOf(center.lng, center.lat);
+  const nx = Math.ceil(radius / (CELL.lng * mPerDegLng(center.lat))) + 1;
+  const ny = Math.ceil(radius / (CELL.lat * M_PER_DEG_LAT)) + 1;
+  return Array.from({ length: 2 * ny + 1 }, (_, j) =>
+    Array.from({ length: 2 * nx + 1 }, (_, i): Cell => [cx + i - nx, cy + j - ny]),
+  )
+    .flat()
+    .filter((c) => distance(centerOf(c), center) <= radius);
+};
+
+export type SaturationMesh = {
+  rank: number;
+  mesh_code: string;
+  lng: number;
+  lat: number;
+  demand: number;
+  stores: number;
+  per_store: number | null;
+  per_store_after_entry: number;
+  national_ratio: number | null;
+};
+
+export type SaturationOptions = {
+  /** 並べる 250m メッシュ (範囲の中に中心があるもの) */
+  targets: Cell[];
+  catchment: number;
+  minDemand: number;
+  /** 全国の 1 店あたりの需要。業種の店が全国に無ければ null */
+  nationalPerStore: number | null;
+};
+
+const round = (x: number, digits: number) => Math.round(x * 10 ** digits) / 10 ** digits;
+
+/** 範囲の中に中心がある 250m メッシュ。範囲の外接矩形のメッシュから、中心が範囲に入るものを残す */
+export const cellsInside = (area: MultiPolygon): Cell[] => {
+  const points = area.coordinates.flat(2);
+  const [x0, x1] = [Math.min(...points.map((p) => p[0])), Math.max(...points.map((p) => p[0]))];
+  const [y0, y1] = [Math.min(...points.map((p) => p[1])), Math.max(...points.map((p) => p[1]))];
+  const [cx0, cy0] = cellOf(x0, y0);
+  const [cx1, cy1] = cellOf(x1, y1);
+  const inside = insideOf(area);
+  return Array.from({ length: cy1 - cy0 + 1 }, (_, j) =>
+    Array.from({ length: cx1 - cx0 + 1 }, (_, i): Cell => [cx0 + i, cy0 + j]),
+  )
+    .flat()
+    .filter((c) => {
+      const { lng, lat } = centerOf(c);
+      return inside([lng, lat]);
+    });
+};
+
+/**
+ * 並べるメッシュの商圏にかかる 250m メッシュのコード (需要と店を読むメッシュ)。位置が catchment m 以内の店は、
+ * 中心が catchment + 対角線の半分以内のメッシュにある
+ */
+export const catchmentCodes = (targets: Cell[], catchment: number): string[] => [
+  ...new Set(
+    targets.flatMap((c) =>
+      cellsWithin(centerOf(c), catchment + HALF_DIAGONAL_M).map((n) => meshCode(n, 250)),
+    ),
+  ),
+];
+
+/**
+ * targets の 250m メッシュを、中心から catchment m 以内の需要 ÷ (店の数 + 1) の大きい順に並べる。
+ * 需要は中心が catchment m 以内にあるメッシュの値の合計、店は位置が catchment m 以内にある数。
+ * 並べるのは profile.mesh_250m に行のある (人か店のある) メッシュで、需要が minDemand 未満のものは外す
+ */
+export const rankSaturation = (
+  { targets, catchment, minDemand, nationalPerStore }: SaturationOptions,
+  demand: Map<string, number | null>,
+  stores: Store[],
+): SaturationMesh[] => {
+  const key = ([cx, cy]: Cell) => `${cx},${cy}`;
+  const storesByCell = Map.groupBy(stores, (s) => key(cellOf(s.longitude, s.latitude)));
+  // catchment の円にかかる隣のメッシュ。メッシュの中心からの距離で数えるので、片側に catchment + 対角線の半分まで見る
+  const near = (c: Cell) => cellsWithin(centerOf(c), catchment + HALF_DIAGONAL_M);
+  return targets
+    .filter((c) => demand.has(meshCode(c, 250)))
+    .map((c) => {
+      const at = centerOf(c);
+      const around = near(c);
+      const d = around
+        .filter((n) => distance(centerOf(n), at) <= catchment)
+        .reduce((s, n) => s + (demand.get(meshCode(n, 250)) ?? 0), 0);
+      const s = around
+        .flatMap((n) => storesByCell.get(key(n)) ?? [])
+        .filter((p) => distance({ lng: p.longitude, lat: p.latitude }, at) <= catchment).length;
+      const after = d / (s + 1);
+      return {
+        rank: 0,
+        mesh_code: meshCode(c, 250),
+        lng: round(at.lng, 6),
+        lat: round(at.lat, 6),
+        demand: Math.round(d),
+        stores: s,
+        per_store: s ? Math.round(d / s) : null,
+        per_store_after_entry: Math.round(after),
+        national_ratio: nationalPerStore ? round(after / nationalPerStore, 2) : null,
+      };
+    })
+    .filter((m) => m.demand >= minDemand)
+    .toSorted(
+      (a, b) =>
+        b.per_store_after_entry - a.per_store_after_entry ||
+        b.demand - a.demand ||
+        a.mesh_code.localeCompare(b.mesh_code),
+    )
+    .map((m, i) => ({ ...m, rank: i + 1 }));
+};
+
+const num = (v: unknown) => (v == null ? null : Number(v));
+
+/** Queria のデータセットの refs/heads/main が指すバージョンの、/v1/saturation が読む 3 つの表 */
+export const fromSaturationDataset = (
+  dataset: string,
+  options: HttpOptions = {},
+): LoadSaturation => {
+  const store = httpStore(`https://data.queria.io/datasets/${dataset}/`, options);
+  const main = openRef(store, "refs/heads/main");
+  return async (waitUntil) => {
+    const v: Version = await main.current();
+    waitUntil?.(main.refresh().catch(console.error));
+    const files = (table: string) => {
+      const found = tableFiles(v, table);
+      if (!found) throw new Unavailable(`${table} is missing`);
+      return found;
+    };
+    return {
+      version: versionName(v, dataset.split("/").at(-1)!),
+      demand: async (codes, demand) => {
+        const column = `census_${demand}`;
+        const rows = await readRows<{ mesh_code: string } & Record<string, unknown>>(
+          store,
+          files(MESH_TABLE),
+          codes,
+          ["mesh_code", column],
+          "span",
+        );
+        return new Map(rows.map((r) => [r.mesh_code, num(r[column])]));
+      },
+      stores: async (codes, industries) => {
+        // 2 桁は中分類 (industry_code)、4 桁は細分類 (industry_detail_code) と比べる
+        const wanted = new Set(industries);
+        const rows = await readRows<Store & Record<string, unknown>>(
+          store,
+          files(FACILITY_TABLE),
+          codes,
+          ["mesh_code", "longitude", "latitude", "industry_code", "industry_detail_code"],
+          "span",
+          (r) => wanted.has(String(r.industry_code)) || wanted.has(String(r.industry_detail_code)),
+        );
+        return rows.map(({ mesh_code, longitude, latitude }) => ({
+          mesh_code,
+          longitude,
+          latitude,
+        }));
+      },
+      industries: async (codes) => {
+        const rows = (
+          await Promise.all(
+            files(INDUSTRY_TABLE).map(async (f) =>
+              readParquetRows<Record<string, unknown>>(await openParquet(store, f)),
+            ),
+          )
+        ).flat();
+        return new Map(
+          rows
+            .filter((r) => codes.includes(String(r.industry_code)))
+            .map((row): [string, Industry] => [
+              String(row.industry_code),
+              {
+                industry_code: String(row.industry_code),
+                industry_name: String(row.industry_name),
+                facility_count: Number(row.facility_count),
+                ...(Object.fromEntries(DEMANDS.map((d) => [d, Number(row[d])])) as Record<
+                  Demand,
+                  number
+                >),
+              },
+            ]),
+        );
+      },
+    };
+  };
+};

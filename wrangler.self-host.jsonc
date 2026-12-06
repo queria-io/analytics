@@ -1,0 +1,16 @@
+// セルフホストと手元の開発の設定。pnpm self-host で自分の Cloudflare アカウントにデプロイし、pnpm dev で手元で動かす。
+// 本番 (analytics.queria.io) は wrangler.jsonc
+// 経路タイルと 250m メッシュの表は data.queria.io を公開の URL から HTTP の Range で読む。上限は IP ごとに
+// 1 分 300 回のファイルの読み。secret の QUERIA_TOKEN に Queria の API トークンを入れると、トークンごとに
+// 1 分 3,000 回になる。API キーの照合 (KEYS) は置かない
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "analytics",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-12-01",
+  "workers_dev": true,
+  "vars": {
+    "DATASET": "queria/routes",
+    "STATS_DATASET": "queria/area_profile",
+  },
+}
