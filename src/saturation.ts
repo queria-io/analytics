@@ -3,8 +3,6 @@
 // 客も店も市区町村の境を越えて数える。需要は Queria の area_profile データセットの profile.mesh_250m、
 // 店は profile.mesh_250m_facility、全国の 1 店あたりの需要は profile.industry を読む
 import {
-  type HttpOptions,
-  httpStore,
   openParquet,
   openRef,
   readRows as readParquetRows,
@@ -13,7 +11,7 @@ import {
 } from "@queria-io/fdl-js";
 import { type Cell, meshCell, meshCode, type MultiPolygon } from "@queria-io/routes";
 
-import { Unavailable, versionName } from "./source";
+import { Unavailable, versionName, type DataOptions, datasetStore } from "./source";
 import { FACILITY_TABLE, insideOf, MESH_TABLE, readRows } from "./stats";
 
 export const INDUSTRY_TABLE = "profile.industry";
@@ -191,9 +189,9 @@ const num = (v: unknown) => (v == null ? null : Number(v));
 /** Queria のデータセットの refs/heads/main が指すバージョンの、/v1/saturation が読む 3 つの表 */
 export const fromSaturationDataset = (
   dataset: string,
-  options: HttpOptions = {},
+  options: DataOptions = {},
 ): LoadSaturation => {
-  const store = httpStore(`https://data.queria.io/datasets/${dataset}/`, options);
+  const store = datasetStore(dataset, options);
   const main = openRef(store, "refs/heads/main");
   return async (waitUntil) => {
     const v: Version = await main.current();
