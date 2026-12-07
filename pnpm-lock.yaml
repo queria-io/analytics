@@ -12,8 +12,8 @@ importers:
         specifier: ^1.6.3
         version: 1.6.3(hono@4.13.23)(zod@4.6.7)
       '@queria-io/fdl-js':
-        specifier: ^0.22.0
-        version: 0.22.0
+        specifier: ^0.22.1
+        version: 0.22.1
       '@queria-io/routes':
         specifier: ^0.4.0
         version: 0.4.0
@@ -686,8 +686,8 @@ packages:
     resolution: {integrity: sha512-1OoKboqsN8wKQewU+r2Xyt3o4xbwKkCarAdRMk/q1o67UK01hSzz9IoojZop55+1Yqa0mUYnIa9NkRYS4TPcdw==}
     engines: {node: '>=20'}
 
-  '@queria-io/fdl-js@0.22.0':
-    resolution: {integrity: sha512-nHtTABOLME+aXKsRGj3/JJat2u2mqDg0sxE+gi23se31FMXw8BIR/2T+wP6CLTv9cGZ5RopwA2+aj6ddUtNkHw==}
+  '@queria-io/fdl-js@0.22.1':
+    resolution: {integrity: sha512-P1ZNJOczteTgc5eK11f2+B6GEGq8G0S1zjVGofLdXAxuil01HGSUPWMHa+Io7SA7DvrEJ95/DQasf/H36o22hw==}
     engines: {node: '>=20'}
 
   '@queria-io/routes@0.4.0':
@@ -1809,7 +1809,7 @@ snapshots:
       fzstd: 0.1.1
       hyparquet: 1.32.0
 
-  '@queria-io/fdl-js@0.22.0':
+  '@queria-io/fdl-js@0.22.1':
     dependencies:
       fzstd: 0.1.1
       hyparquet: 1.32.0
