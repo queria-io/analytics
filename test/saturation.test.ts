@@ -207,6 +207,29 @@ describe("GET /v1/saturation", () => {
     expect(body).toMatchObject({ meshes: [{ mesh_code: codeAt(1, 1), stores: 1 }] });
   });
 
+  it("takes the map view as bbox", async () => {
+    const d = 0.01;
+    const bbox = [CENTER.lng - d, CENTER.lat - d, CENTER.lng + d, CENTER.lat + d].join(",");
+    const res = await get(`bbox=${bbox}&industry=58`);
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      bbox: [CENTER.lng - d, CENTER.lat - d, CENTER.lng + d, CENTER.lat + d],
+      total: 1,
+      meshes: [{ rank: 1, per_store_after_entry: 600 }],
+    });
+  });
+
+  it("rejects bbox with a center, a missing range and a reversed bbox", async () => {
+    const bbox = `${CENTER.lng - 0.01},${CENTER.lat - 0.01},${CENTER.lng + 0.01},${CENTER.lat + 0.01}`;
+    expect((await get(`bbox=${bbox}&lng=${CENTER.lng}&lat=${CENTER.lat}&industry=58`)).status).toBe(
+      400,
+    );
+    expect((await get("industry=58")).status).toBe(400);
+    expect((await get(`bbox=139.4,35.7,139.3,35.6&industry=58`)).status).toBe(400);
+    expect((await get(`bbox=139,35,140,36&industry=58`)).status).toBe(400);
+  });
+
   it("answers only GET and POST", async () => {
     const res = await app.request("/v1/saturation", { method: "PUT" }, env);
     expect(res.status).toBe(405);
