@@ -6,8 +6,6 @@ import {
   cacheApiFooterCache,
   type Condition,
   type DataFile,
-  type HttpOptions,
-  httpStore,
   openParquet,
   readWhere,
   openRef,
@@ -20,7 +18,7 @@ import {
 } from "@queria-io/fdl-js";
 import type { MeshShare, MultiPolygon } from "@queria-io/routes";
 
-import { Unavailable, versionName } from "./source";
+import { Unavailable, versionName, type DataOptions, datasetStore } from "./source";
 
 export const MESH_TABLE = "profile.mesh_250m";
 export const FACILITY_TABLE = "profile.mesh_250m_facility";
@@ -339,8 +337,8 @@ export const readRows = async <T extends { mesh_code: string }>(
 };
 
 /** Queria のデータセットの refs/heads/main が指すバージョンの profile.mesh_250m と profile.mesh_250m_facility を読む */
-export const fromMeshDataset = (dataset: string, options: HttpOptions = {}): LoadMeshes => {
-  const store = httpStore(`https://data.queria.io/datasets/${dataset}/`, options);
+export const fromMeshDataset = (dataset: string, options: DataOptions = {}): LoadMeshes => {
+  const store = datasetStore(dataset, options);
   const main = openRef(store, "refs/heads/main");
   return async (waitUntil) => {
     const v: Version = await main.current();

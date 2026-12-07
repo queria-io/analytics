@@ -6,6 +6,7 @@ import {
   httpStore,
   openParquet,
   openRef,
+  r2Store,
   readRows,
   type Ref,
   type Store,
@@ -70,14 +71,29 @@ export const assetSource = (store: Store, sha256: string, cache?: RangeCache): S
 });
 
 /**
- * data.queria.io の読み方。本番は data-gateway へのサービスバインディング (entrypoint は Internal) で読み、名乗らない。
- * セルフホストと手元はふつうの fetch で公開の URL を読み、Queria の API トークン (任意) があれば名乗って
- * data.queria.io の上限をトークンごとにする
+ * データセットの読み方。本番は data-gateway へのサービスバインディング (entrypoint は Internal) で読み、名乗らない。
+ * 手元 (pnpm dev) はふつうの fetch で公開の URL (data.queria.io) を読む。
+ * セルフホストは、写してある自分の R2 バケット (bucket、datasets/<dataset>/ の下) を読み、data.queria.io は読まない
  */
-export const httpOptionsOf = (gateway?: Fetcher, token?: string): HttpOptions =>
-  gateway
+export type DataOptions = HttpOptions & { bucket?: R2Bucket };
+
+export const dataOptionsOf = (env: {
+  DATA?: R2Bucket;
+  DATA_GATEWAY?: Fetcher;
+  QUERIA_TOKEN?: string;
+}): DataOptions => {
+  const { DATA: bucket, DATA_GATEWAY: gateway, QUERIA_TOKEN: token } = env;
+  if (bucket) return { bucket };
+  return gateway
     ? { fetch: (input, init) => gateway.fetch(input, init) }
     : { headers: token ? { Authorization: `Bearer ${token}` } : {} };
+};
+
+/** データセット (handle/name) の置き場。bucket があればその datasets/<dataset>/ の下、無ければ data.queria.io */
+export const datasetStore = (dataset: string, { bucket, ...http }: DataOptions): Store =>
+  bucket
+    ? r2Store(bucket, `datasets/${dataset}/`)
+    : httpStore(`https://data.queria.io/datasets/${dataset}/`, http);
 
 /**
  * データセット (handle/name) の main を開き、移動手段の道路網を返す関数を作る。開いたバージョンと
@@ -85,9 +101,9 @@ export const httpOptionsOf = (gateway?: Fetcher, token?: string): HttpOptions =>
  */
 export const fromDataset = (
   dataset: string,
-  options: HttpOptions & { cache?: RangeCache } = {},
+  options: DataOptions & { cache?: RangeCache } = {},
 ): ((waitUntil?: (p: Promise<unknown>) => void) => Promise<Loaded>) => {
-  const store = httpStore(`https://data.queria.io/datasets/${dataset}/`, options);
+  const store = datasetStore(dataset, options);
   const main: Ref = openRef(store, "refs/heads/main");
   let last: { id: string; loaded: Promise<Loaded> } | undefined;
   return async (waitUntil) => {

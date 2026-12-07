@@ -4,8 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev -c wrangler.self-host.jsonc",
+    "dev": "wrangler dev -c wrangler.dev.jsonc",
     "self-host": "wrangler deploy -c wrangler.self-host.jsonc",
+    "mirror": "sh scripts/mirror.sh",
     "deploy": "wrangler deploy",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",

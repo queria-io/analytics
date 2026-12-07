@@ -92,19 +92,37 @@ curl -X POST "https://analytics.queria.io/v1/saturation?key=qa_..." -H "Content-
 
 ## セルフホスト
 
-自分の Cloudflare アカウントの Worker として、同じ API を動かせます。Node.js と pnpm を使います。
+自分の Cloudflare アカウントの Worker として、同じ APIを動かせます。経路タイルと 250m メッシュの表は自分の R2 バケットに写して読みます。写すのは更新のときだけで、API を呼ぶたびに data.queria.io を読むことはありません。Node.js と pnpm を使います。
 
 ```bash
 pnpm install
 npx wrangler login
+npx wrangler r2 bucket create analytics-data
+```
+
+R2 の [API トークン](https://developers.cloudflare.com/r2/api/tokens/)（S3 互換）を作り、環境変数に入れます。
+
+```bash
+export AWS_ENDPOINT_URL=https://<アカウント ID>.r2.cloudflarestorage.com
+export AWS_ACCESS_KEY_ID=…
+export AWS_SECRET_ACCESS_KEY=…
+```
+
+データを写して、デプロイします。
+
+```bash
+pnpm mirror
 pnpm self-host
 ```
 
 `https://analytics.<アカウントのサブドメイン>.workers.dev` で API が動きます。設定は [`wrangler.self-host.jsonc`](wrangler.self-host.jsonc) にあります。
 
-- 経路タイル（`queria/routes`）と 250m メッシュの表（`queria/area_profile`）は、Queria が公開しているデータセットを `https://data.queria.io/datasets/` から HTTP の Range で読みます。データのコピーもバケットも要りません
-- data.queria.io の上限は IP アドレスごとに 1 分 300 回のデータファイルの読みです。足りないときは、Queria の API トークン（`qk_`）を secret の `QUERIA_TOKEN` に入れます（`npx wrangler secret put QUERIA_TOKEN -c wrangler.self-host.jsonc`）。上限がトークンごとに 1 分 3,000 回になります
+- `pnpm mirror` は [`fdl-js mirror`](https://github.com/queria-io/fdl-js#copying-a-dataset-to-your-own-bucket) で、経路タイル（`queria/routes`）と、250m メッシュの表（`queria/area_profile`）の今のバージョンを `s3://analytics-data/datasets/<データセット>/` に写します。data.queria.io への要求は 1 分に 200 回までに間引くので、トークンなしの上限（IP アドレスごとに 1 分 300 回）の中で写せます。バケット名を変えるときは `R2_BUCKET` に入れ、`wrangler.self-host.jsonc` の `bucket_name` も合わせます
+- Queria のデータは更新されます。追従するのは必要なときだけで構いません。追従するときは `pnpm mirror` をもう一度実行します。写してあるファイルは飛ばすので、新しいファイルだけが写ります。`pnpm mirror --prune` で、今のバージョンが使わない古いファイルをバケットから消せます
+- データの更新を引き受ける代わりに、API の呼び出しに Queria への依存も料金もありません
+- 同じアカウントに routes（`routes-data`）をセルフホスト済みなら、同じバケットを指して `pnpm mirror` を共用できます。`wrangler.self-host.jsonc` の `bucket_name` を `routes-data` に変えます
 - API キーの照合と回数の上限は付けていません。外に公開するときは、Cloudflare の WAF のレート制限などで上限をかけます
+- 入力の座標は Queria に送られません。API の呼び出しで Queria に届く通信はありません
 
 ## 開発
 
