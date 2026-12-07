@@ -1086,6 +1086,7 @@ export const makeApp = (
       center: z.object({ lng: z.number(), lat: z.number() }).optional(),
       radius_m: z.number().optional(),
       city_code: z.string().optional(),
+      bbox: z.array(z.number()).length(4).optional(),
       catchment_m: z.number().int(),
       min_demand: z.number().int(),
       national: z
@@ -1187,7 +1188,12 @@ export const makeApp = (
     c: Context<{ Bindings: Env }>,
     targets: Cell[],
     q: SaturationQuery,
-    properties: { center?: { lng: number; lat: number }; radius_m?: number; city_code?: string },
+    properties: {
+      center?: { lng: number; lat: number };
+      radius_m?: number;
+      city_code?: string;
+      bbox?: [number, number, number, number];
+    },
     cacheControl: string,
   ) => {
     if (targets.length > SATURATION_LIMITS.meshes)
@@ -1240,16 +1246,36 @@ export const makeApp = (
     );
   };
 
+  const Bbox = z
+    .string()
+    .transform((v) => v.split(",").map((x) => (x.trim() === "" ? Number.NaN : Number(x))))
+    .pipe(
+      z
+        .tuple([Lng, Lat, Lng, Lat])
+        .refine(([w, s, e, n]) => w < e && s < n, "bbox: 西端 < 東端、南端 < 北端にしてください"),
+    );
+
   const saturationGetRoute = createRoute({
     method: "get",
     path: "/v1/saturation",
-    summary: "飽和度: 需要に対して店・施設が少ない地域 (円)",
-    description: `地点から radius_m (${SATURATION_LIMITS.radius.toLocaleString()}m まで) の円を範囲にする。多角形や市区町村コードで範囲を渡すときは POST で呼ぶ。${SATURATION_DESCRIPTION}`,
+    summary: "飽和度: 需要に対して店・施設が少ない地域 (円か地図の表示範囲)",
+    description: `範囲は、地点から radius_m (${SATURATION_LIMITS.radius.toLocaleString()}m まで) の円か、bbox (地図の表示範囲など) のどちらかで渡す。メッシュの値は範囲に左右されないので、範囲はどのメッシュを返すかだけを決める。多角形や市区町村コードで範囲を渡すときは POST で呼ぶ。${SATURATION_DESCRIPTION}`,
     request: {
       query: z.object({
-        lng: z.coerce.number().pipe(Lng).openapi({ example: 139.3952 }),
-        lat: z.coerce.number().pipe(Lat).openapi({ example: 35.6713 }),
-        radius_m: z.coerce.number().int().min(250).max(SATURATION_LIMITS.radius).default(2000),
+        lng: z.coerce.number().pipe(Lng).optional().openapi({ example: 139.3952 }),
+        lat: z.coerce.number().pipe(Lat).optional().openapi({ example: 35.6713 }),
+        radius_m: z.coerce
+          .number()
+          .int()
+          .min(250)
+          .max(SATURATION_LIMITS.radius)
+          .default(2000)
+          .openapi({ description: "円の半径 (m)。lng・lat と一緒に使う" }),
+        bbox: Bbox.optional().openapi({
+          example: "139.37,35.66,139.42,35.70",
+          description:
+            "範囲 (西端の経度,南端の緯度,東端の経度,北端の緯度。GeoJSON の bbox と同じ順)。地図の表示範囲のメッシュを塗るときに使う。lng・lat とは一緒に使えない",
+        }),
         industry: Industry,
         catchment_m: z.coerce.number().pipe(Catchment).default(1000),
         demand: Demand.default("population"),
@@ -1261,7 +1287,29 @@ export const makeApp = (
   });
 
   app.openapi(saturationGetRoute, async (c) => {
-    const { lng, lat, radius_m, ...q } = c.req.valid("query");
+    const { lng, lat, radius_m, bbox, ...q } = c.req.valid("query");
+    if (bbox) {
+      if (lng !== undefined || lat !== undefined)
+        return bad(c, "bbox と lng・lat はどちらか一方で渡してください");
+      const [w, s, e, n] = bbox;
+      const box: MultiPolygon = {
+        type: "MultiPolygon",
+        coordinates: [
+          [
+            [
+              [w, s],
+              [e, s],
+              [e, n],
+              [w, n],
+              [w, s],
+            ],
+          ],
+        ],
+      };
+      return saturationIn(c, cellsInside(box), q, { bbox }, "private, max-age=3600");
+    }
+    if (lng === undefined || lat === undefined)
+      return bad(c, "lng と lat (と radius_m) か、bbox を渡してください");
     return saturationIn(
       c,
       cellsWithin({ lng, lat }, radius_m),

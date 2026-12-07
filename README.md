@@ -77,6 +77,8 @@ curl "https://analytics.queria.io/v1/saturation?lng=139.3952&lat=35.6713&industr
 - 並べるのは `profile.mesh_250m` に行のある（人か店のある）メッシュだけで、需要が `min_demand`（既定 500）未満のものは外します
 - `national` は同じ表・同じ数え方で全国を数えた値（`profile.industry`。複数の業種は店の数を足します）です。`national_ratio` は各メッシュの値を全国の 1 店あたりの需要で割った倍率です
 
+メッシュの値は範囲に左右されません。範囲はどのメッシュを返すかだけを決めます。地図に塗るときは、円の代わりに `bbox`（西端の経度,南端の緯度,東端の経度,北端の緯度）で表示範囲を渡せます（例: `bbox=139.37,35.66,139.42,35.70&industry=7671&limit=500`）。`bbox` と `lng`・`lat` は一緒に渡せません。並べるメッシュは 4,000 個（約 250km²）までです。
+
 範囲を多角形や市区町村で渡すときは `POST /v1/saturation` で呼びます。範囲は `POST /v1/stats` と同じく、`area`（GeoJSON の Polygon・MultiPolygon。到達圏の応答もそのまま渡せます）、`center` と `radius_m` の円、`city_code`（5 桁の市区町村コード）のどれか 1 つで渡します。ほかの値は GET と同じ名前で JSON に入れます。並べるメッシュは 4,000 個（約 250km²）までです。
 
 ```bash
