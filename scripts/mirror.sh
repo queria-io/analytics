@@ -1,8 +1,8 @@
 #!/bin/sh
 # 経路タイルと 250m メッシュの表を、data.queria.io から自分の R2 バケットに写す (README.md のセルフホスト)。
-# 引数はそのまま fdl-js mirror に渡す (--prune など)
+# 引数はそのまま fdl mirror に渡す (--prune など)
 set -e
 bucket="${R2_BUCKET:-analytics-data}"
 for dataset in queria/routes queria/area_profile; do
-  npx @queria-io/fdl-js mirror "https://data.queria.io/datasets/$dataset/" "s3://$bucket/datasets/$dataset/" "$@"
+  uvx --from 'fdl-cli[s3]' fdl mirror "https://data.queria.io/datasets/$dataset/" "s3://$bucket/datasets/$dataset/" "$@"
 done
