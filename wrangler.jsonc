@@ -3,7 +3,6 @@
   "name": "queria-analytics",
   "main": "src/index.ts",
   "compatibility_date": "2025-12-01",
-  "account_id": "57c6a116efc637fc3f21d0affea15508",
   // analytics.queria.io で出す。workers.dev は計測用に残す
   "workers_dev": true,
   "routes": [{ "pattern": "analytics.queria.io", "custom_domain": true }],
