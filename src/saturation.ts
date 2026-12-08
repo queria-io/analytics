@@ -136,6 +136,49 @@ export const catchmentCodes = (targets: Cell[], catchment: number): string[] => 
   ),
 ];
 
+/** Demand within catchment m of a point, its stores, and the demand per store with and without one more store */
+export type SaturationValue = {
+  demand: number;
+  stores: number;
+  per_store: number | null;
+  per_store_after_entry: number;
+  national_ratio: number | null;
+};
+
+type Measure = (at: { lng: number; lat: number }) => SaturationValue;
+
+/**
+ * Evaluates demand ÷ (stores + 1) at any point. Demand is the sum over the 250m meshes whose centers are within
+ * catchment m of the point; stores are those located within catchment m
+ */
+const measureOf = (
+  catchment: number,
+  nationalPerStore: number | null,
+  demand: Map<string, number | null>,
+  stores: Store[],
+): Measure => {
+  const key = ([cx, cy]: Cell) => `${cx},${cy}`;
+  const storesByCell = Map.groupBy(stores, (s) => key(cellOf(s.longitude, s.latitude)));
+  return (at) => {
+    // Meshes the catchment circle touches. Stores in a mesh lie within half its diagonal of its center
+    const around = cellsWithin(at, catchment + HALF_DIAGONAL_M);
+    const d = around
+      .filter((n) => distance(centerOf(n), at) <= catchment)
+      .reduce((s, n) => s + (demand.get(meshCode(n, 250)) ?? 0), 0);
+    const s = around
+      .flatMap((n) => storesByCell.get(key(n)) ?? [])
+      .filter((p) => distance({ lng: p.longitude, lat: p.latitude }, at) <= catchment).length;
+    const after = d / (s + 1);
+    return {
+      demand: Math.round(d),
+      stores: s,
+      per_store: s ? Math.round(d / s) : null,
+      per_store_after_entry: Math.round(after),
+      national_ratio: nationalPerStore ? round(after / nationalPerStore, 2) : null,
+    };
+  };
+};
+
 /**
  * targets の 250m メッシュを、中心から catchment m 以内の需要 ÷ (店の数 + 1) の大きい順に並べる。
  * 需要は中心が catchment m 以内にあるメッシュの値の合計、店は位置が catchment m 以内にある数。
@@ -146,32 +189,17 @@ export const rankSaturation = (
   demand: Map<string, number | null>,
   stores: Store[],
 ): SaturationMesh[] => {
-  const key = ([cx, cy]: Cell) => `${cx},${cy}`;
-  const storesByCell = Map.groupBy(stores, (s) => key(cellOf(s.longitude, s.latitude)));
-  // catchment の円にかかる隣のメッシュ。メッシュの中心からの距離で数えるので、片側に catchment + 対角線の半分まで見る
-  const near = (c: Cell) => cellsWithin(centerOf(c), catchment + HALF_DIAGONAL_M);
+  const measure = measureOf(catchment, nationalPerStore, demand, stores);
   return targets
     .filter((c) => demand.has(meshCode(c, 250)))
     .map((c) => {
       const at = centerOf(c);
-      const around = near(c);
-      const d = around
-        .filter((n) => distance(centerOf(n), at) <= catchment)
-        .reduce((s, n) => s + (demand.get(meshCode(n, 250)) ?? 0), 0);
-      const s = around
-        .flatMap((n) => storesByCell.get(key(n)) ?? [])
-        .filter((p) => distance({ lng: p.longitude, lat: p.latitude }, at) <= catchment).length;
-      const after = d / (s + 1);
       return {
         rank: 0,
         mesh_code: meshCode(c, 250),
         lng: round(at.lng, 6),
         lat: round(at.lat, 6),
-        demand: Math.round(d),
-        stores: s,
-        per_store: s ? Math.round(d / s) : null,
-        per_store_after_entry: Math.round(after),
-        national_ratio: nationalPerStore ? round(after / nationalPerStore, 2) : null,
+        ...measure(at),
       };
     })
     .filter((m) => m.demand >= minDemand)
@@ -182,6 +210,45 @@ export const rankSaturation = (
         a.mesh_code.localeCompare(b.mesh_code),
     )
     .map((m, i) => ({ ...m, rank: i + 1 }));
+};
+
+/** The 250m meshes to read for points: those whose centers are within catchment + half a diagonal of a point */
+export const pointCodes = (points: { lng: number; lat: number }[], catchment: number): string[] => [
+  ...new Set(
+    points.flatMap((p) => cellsWithin(p, catchment + HALF_DIAGONAL_M).map((n) => meshCode(n, 250))),
+  ),
+];
+
+export type PointSaturation = SaturationValue & {
+  /** Rank among the points with demand of at least minDemand, by per_store_after_entry. null below minDemand */
+  rank: number | null;
+};
+
+/**
+ * Evaluates the same value as rankSaturation at each point (a town's center, a candidate site...), in the order given.
+ * Points below minDemand stay in the list with rank null, so the result lines up with the input
+ */
+export const saturationAt = (
+  points: { lng: number; lat: number }[],
+  { catchment, minDemand, nationalPerStore }: Omit<SaturationOptions, "targets">,
+  demand: Map<string, number | null>,
+  stores: Store[],
+): PointSaturation[] => {
+  const measure = measureOf(catchment, nationalPerStore, demand, stores);
+  const values = points.map((p) => measure(p));
+  const ranks = new Map(
+    values
+      .map((v, i) => ({ v, i }))
+      .filter(({ v }) => v.demand >= minDemand)
+      .toSorted(
+        (a, b) =>
+          b.v.per_store_after_entry - a.v.per_store_after_entry ||
+          b.v.demand - a.v.demand ||
+          a.i - b.i,
+      )
+      .map(({ i }, r) => [i, r + 1]),
+  );
+  return values.map((v, i) => ({ rank: ranks.get(i) ?? null, ...v }));
 };
 
 const num = (v: unknown) => (v == null ? null : Number(v));

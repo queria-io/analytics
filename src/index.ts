@@ -31,7 +31,9 @@ import {
   DEMANDS,
   fromSaturationDataset,
   type LoadSaturation,
+  pointCodes,
   rankSaturation,
+  saturationAt,
 } from "./saturation";
 import { checkKey, type KeyService } from "./keys";
 import { dataOptionsOf, fromDataset, type Loaded, Unavailable } from "./source";
@@ -178,6 +180,13 @@ export const SATURATION_LIMITS = {
   limit: 500,
   meshes: 4000,
   industries: 10,
+  /** Points per POST with points: as many as the meshes an area may rank */
+  points: 4000,
+  /**
+   * 250m meshes read for points. A square of 4,000 meshes with a 3,000m catchment reads about 7,900, so points
+   * never read more than an area can
+   */
+  reads: 8000,
 } as const;
 
 const openedStats = new Map<string, ReturnType<typeof fromMeshDataset>>();
@@ -1179,6 +1188,47 @@ export const makeApp = (
       "Cache-Control": "no-store",
     });
 
+  /** Looks up the industries and reads the demand and stores of the given 250m meshes */
+  const readSaturation = async (
+    c: Context<{ Bindings: Env }>,
+    q: Omit<SaturationQuery, "limit">,
+    codes: string[],
+  ) => {
+    const table = await loadSaturation(c.env)(waitUntilOf(c)).catch(unavailable);
+    const found = await table.industries(q.industry).catch(unavailable);
+    const missing = q.industry.filter((code) => !found.has(code));
+    if (missing.length) return notFound(c, `industry: ${missing.join(",")} の店はありません`);
+    const industries = q.industry.flatMap((code) => found.get(code) ?? []);
+    // 全国の需要はどの業種の行も同じ。店は業種の合計
+    const national = {
+      demand: industries[0][q.demand],
+      stores: industries.reduce((s, i) => s + i.facility_count, 0),
+    };
+    const [demand, stores] = await Promise.all([
+      table.demand(codes, q.demand),
+      table.stores(codes, q.industry),
+    ]).catch(unavailable);
+    const nationalPerStore = national.stores ? national.demand / national.stores : null;
+    return {
+      head: {
+        industries: industries.map((i) => ({ code: i.industry_code, name: i.industry_name })),
+        demand: q.demand,
+      },
+      national: {
+        ...national,
+        per_store: nationalPerStore === null ? null : Math.round(nationalPerStore),
+      },
+      nationalPerStore,
+      demand,
+      stores,
+      source: {
+        dataset: c.env.STATS_DATASET,
+        version: table.version,
+        attribution: [...CENSUS_ATTRIBUTION, ...FACILITY_ATTRIBUTION],
+      },
+    };
+  };
+
   /** 範囲の中に中心がある 250m メッシュを並べて返す */
   const saturationIn = async (
     c: Context<{ Bindings: Env }>,
@@ -1197,22 +1247,9 @@ export const makeApp = (
         c,
         `area: 並べる 250m メッシュを ${SATURATION_LIMITS.meshes.toLocaleString()} 個 (約 ${SATURATION_LIMITS.meshes * 0.0625}km²) までにしてください (いまは ${targets.length.toLocaleString()} 個)`,
       );
-    const table = await loadSaturation(c.env)(waitUntilOf(c)).catch(unavailable);
-    const found = await table.industries(q.industry).catch(unavailable);
-    const missing = q.industry.filter((code) => !found.has(code));
-    if (missing.length) return notFound(c, `industry: ${missing.join(",")} の店はありません`);
-    const industries = q.industry.flatMap((code) => found.get(code) ?? []);
-    // 全国の需要はどの業種の行も同じ。店は業種の合計
-    const national = {
-      demand: industries[0][q.demand],
-      stores: industries.reduce((s, i) => s + i.facility_count, 0),
-    };
-    const codes = catchmentCodes(targets, q.catchment_m);
-    const [demand, stores] = await Promise.all([
-      table.demand(codes, q.demand),
-      table.stores(codes, q.industry),
-    ]).catch(unavailable);
-    const nationalPerStore = national.stores ? national.demand / national.stores : null;
+    const read = await readSaturation(c, q, catchmentCodes(targets, q.catchment_m));
+    if (read instanceof Response) return read;
+    const { head, nationalPerStore, demand, stores, source } = read;
     const ranked = rankSaturation(
       { targets, catchment: q.catchment_m, minDemand: q.min_demand, nationalPerStore },
       demand,
@@ -1220,22 +1257,14 @@ export const makeApp = (
     );
     return c.json(
       {
-        industries: industries.map((i) => ({ code: i.industry_code, name: i.industry_name })),
-        demand: q.demand,
+        ...head,
         ...properties,
         catchment_m: q.catchment_m,
         min_demand: q.min_demand,
-        national: {
-          ...national,
-          per_store: nationalPerStore === null ? null : Math.round(nationalPerStore),
-        },
+        national: read.national,
         total: ranked.length,
         meshes: ranked.slice(0, q.limit),
-        source: {
-          dataset: c.env.STATS_DATASET,
-          version: table.version,
-          attribution: [...CENSUS_ATTRIBUTION, ...FACILITY_ATTRIBUTION],
-        },
+        source,
       },
       200,
       { "Cache-Control": cacheControl },
@@ -1316,6 +1345,14 @@ export const makeApp = (
   });
 
   const SaturationRequest = AreaRequest.extend({
+    points: z
+      .array(StatsPoint)
+      .min(1)
+      .max(SATURATION_LIMITS.points)
+      .optional()
+      .openapi({
+        description: `地点 (${SATURATION_LIMITS.points.toLocaleString()} 地点まで。町丁目の中心など)。メッシュを並べる代わりに、地点ごとに同じ値を求めて points と同じ順に返す。area・center・radius_m・city_code とは一緒に渡せない。limit は使わない`,
+      }),
     industry: Industry,
     catchment_m: Catchment.default(1000),
     demand: Demand.default("population"),
@@ -1323,24 +1360,111 @@ export const makeApp = (
     limit: Limit.default(50),
   }).openapi("SaturationRequest");
 
+  const SaturationPoint = SaturationMesh.omit({ mesh_code: true, lng: true, lat: true })
+    .extend({
+      rank: z.number().int().nullable().openapi({
+        description:
+          "需要が min_demand 以上の地点の中での per_store_after_entry の大きい順の順位。min_demand 未満の地点は null",
+      }),
+    })
+    .openapi("SaturationPoint");
+
+  const PointsSaturation = z
+    .object({
+      type: z.literal("FeatureCollection"),
+      features: z
+        .array(
+          z.object({
+            type: z.literal("Feature"),
+            geometry: z.object({
+              type: z.literal("Point"),
+              coordinates: z.tuple([z.number(), z.number()]),
+            }),
+            properties: z.object({ id: z.string().optional() }).extend(SaturationPoint.shape),
+          }),
+        )
+        .openapi({ description: "地点ごとの値。geometry は地点の Point。points と同じ順" }),
+      industries: Saturation.shape.industries,
+      demand: Saturation.shape.demand,
+      catchment_m: Saturation.shape.catchment_m,
+      min_demand: Saturation.shape.min_demand,
+      national: Saturation.shape.national,
+      source: Source,
+    })
+    .openapi("PointsSaturation");
+
   const saturationPostRoute = createRoute({
     method: "post",
     path: "/v1/saturation",
-    summary: "飽和度: 需要に対して店・施設が少ない地域 (多角形・円・市区町村)",
-    description: `範囲は POST /v1/stats と同じく、area の多角形 (到達圏の geometry など)、center と radius_m の円、city_code の市区町村のどれか 1 つで渡す。${SATURATION_DESCRIPTION}回数の上限は 1 回の呼び出しで 1 回と数える。`,
+    summary: "飽和度: 需要に対して店・施設が少ない地域 (多角形・円・市区町村・地点)",
+    description: `範囲は POST /v1/stats と同じく、area の多角形 (到達圏の geometry など)、center と radius_m の円、city_code の市区町村のどれか 1 つで渡す。${SATURATION_DESCRIPTION}範囲の代わりに points を渡すと、メッシュの中心の代わりに地点 (町丁目の中心など) で同じ値 (地点から catchment_m 以内の需要 ÷ (店の数 + 1)) を求め、points と同じ順の FeatureCollection で返す。地点の商圏が重なる 250m メッシュは合わせて ${SATURATION_LIMITS.reads.toLocaleString()} 個まで。回数の上限は 1 回の呼び出しで 1 回と数える。`,
     request: {
       body: { content: { "application/json": { schema: SaturationRequest } }, required: true },
     },
-    responses: saturationResponses,
+    responses: {
+      ...saturationResponses,
+      200: {
+        content: {
+          "application/json": { schema: Saturation },
+          "application/geo+json": { schema: PointsSaturation },
+        },
+        description: "並べたメッシュ。points のときは地点ごとの値の FeatureCollection",
+      },
+    },
   });
 
+  /** Evaluates demand ÷ (stores + 1) at each point, in the order given */
+  const saturationOfPoints = async (
+    c: Context<{ Bindings: Env }>,
+    points: z.infer<typeof StatsPoint>[],
+    q: Omit<SaturationQuery, "limit">,
+  ) => {
+    const codes = pointCodes(points, q.catchment_m);
+    if (codes.length > SATURATION_LIMITS.reads)
+      return bad(
+        c,
+        `points: spread the points over fewer 250m meshes. Their catchments cover ${codes.length.toLocaleString()} meshes, up to ${SATURATION_LIMITS.reads.toLocaleString()} are allowed`,
+      );
+    const read = await readSaturation(c, q, codes);
+    if (read instanceof Response) return read;
+    const { head, nationalPerStore, demand, stores, source } = read;
+    const values = saturationAt(
+      points,
+      { catchment: q.catchment_m, minDemand: q.min_demand, nationalPerStore },
+      demand,
+      stores,
+    );
+    return c.json(
+      {
+        type: "FeatureCollection" as const,
+        features: points.map(({ id, lng, lat }, i) => ({
+          type: "Feature" as const,
+          geometry: { type: "Point" as const, coordinates: [lng, lat] as [number, number] },
+          properties: { ...(id !== undefined && { id }), ...values[i] },
+        })),
+        ...head,
+        catchment_m: q.catchment_m,
+        min_demand: q.min_demand,
+        national: read.national,
+        source,
+      },
+      200,
+      { "Content-Type": "application/geo+json", "Cache-Control": "no-store" },
+    );
+  };
+
   app.openapi(saturationPostRoute, async (c) => {
-    const { area, center, radius_m, city_code, ...q } = c.req.valid("json");
+    const { area, center, radius_m, city_code, points, limit, ...q } = c.req.valid("json");
+    if (points) {
+      if (area || center || radius_m !== undefined || city_code)
+        return bad(c, "points: pass points alone, without area, center, radius_m or city_code");
+      return saturationOfPoints(c, points, q);
+    }
     const found = await areaOf(c.env, { area, center, radius_m, city_code }, waitUntilOf(c));
     if ("error" in found) return found.notFound ? notFound(c, found.error) : bad(c, found.error);
     // 市区町村はそのメッシュを、円と多角形は中心が範囲に入るメッシュを並べる
     const targets = found.cells ?? cellsInside(found.polygon);
-    return saturationIn(c, targets, q, found.properties, "no-store");
+    return saturationIn(c, targets, { ...q, limit }, found.properties, "no-store");
   });
 
   app.doc31("/openapi.json", {
