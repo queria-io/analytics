@@ -147,6 +147,10 @@ export type SaturationValue = {
 
 type Measure = (at: { lng: number; lat: number }) => SaturationValue;
 
+/** Larger demand per store after entry first, then larger demand */
+const byNeed = (a: SaturationValue, b: SaturationValue) =>
+  b.per_store_after_entry - a.per_store_after_entry || b.demand - a.demand;
+
 /**
  * Evaluates demand ÷ (stores + 1) at any point. Demand is the sum over the 250m meshes whose centers are within
  * catchment m of the point; stores are those located within catchment m
@@ -203,12 +207,7 @@ export const rankSaturation = (
       };
     })
     .filter((m) => m.demand >= minDemand)
-    .toSorted(
-      (a, b) =>
-        b.per_store_after_entry - a.per_store_after_entry ||
-        b.demand - a.demand ||
-        a.mesh_code.localeCompare(b.mesh_code),
-    )
+    .toSorted((a, b) => byNeed(a, b) || a.mesh_code.localeCompare(b.mesh_code))
     .map((m, i) => ({ ...m, rank: i + 1 }));
 };
 
@@ -240,12 +239,7 @@ export const saturationAt = (
     values
       .map((v, i) => ({ v, i }))
       .filter(({ v }) => v.demand >= minDemand)
-      .toSorted(
-        (a, b) =>
-          b.v.per_store_after_entry - a.v.per_store_after_entry ||
-          b.v.demand - a.v.demand ||
-          a.i - b.i,
-      )
+      .toSorted((a, b) => byNeed(a.v, b.v) || a.i - b.i)
       .map(({ i }, r) => [i, r + 1]),
   );
   return values.map((v, i) => ({ rank: ranks.get(i) ?? null, ...v }));
