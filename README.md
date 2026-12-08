@@ -4,7 +4,7 @@ Queria の分析の API（`analytics.queria.io`）。利用者が決めた範囲
 
 - `/v1/stats`: 円・多角形・市区町村・候補地ごとの円か到達圏の中の人口・世帯・施設
 - `/v1/threshold`: 人口などが目標の値に届く到達圏の分数か円の半径（限界値商圏）
-- `/v1/saturation`: 需要に対して店・施設が少ない 250m メッシュの順位
+- `/v1/saturation`: 需要に対して店・施設が少ない 250m メッシュの順位と、渡した地点ごとの同じ値
 
 決まった単位（地点・町丁目・市区町村・法人）の作り置きの値は [profile](https://github.com/queria-io/profile)、到達圏と所要時間そのものは [routes](https://github.com/queria-io/routes) が返します。到達圏は routes と同じ npm の `@queria-io/routes` で計算します。
 
@@ -87,6 +87,15 @@ curl -X POST "https://analytics.queria.io/v1/saturation?key=qa_..." -H "Content-
 ```
 
 市区町村は、中心がその市区町村の町丁目に入る 250m メッシュ（`profile.mesh_250m_city`）を並べます。商圏はここでも市区町村の境を越えて数えます。
+
+範囲の代わりに `points`（4,000 地点まで）を渡すと、メッシュの中心の代わりに渡した地点で同じ値を求めます。町丁目の中心を渡せば、メッシュと同じ式で町丁目を塗れます。需要は中心が地点から `catchment_m` 以内にある 250m メッシュの値の合計、店は位置が地点から `catchment_m` 以内にある数で、`industry`・`demand`・`min_demand` もメッシュのときと同じです。
+
+```bash
+curl -X POST "https://analytics.queria.io/v1/saturation?key=qa_..." -H "Content-Type: application/json" \
+  -d '{"points":[{"id":"日野駅","lng":139.3943,"lat":35.6795},{"id":"豊田駅","lng":139.3815,"lat":35.6578}],"industry":"7671","catchment_m":800}'
+```
+
+応答は `/v1/stats` に `points` を渡したときと同じく GeoJSON の FeatureCollection で、`features` が `points` と同じ順に並びます。`geometry` は地点の Point、`properties` に `id` と `demand`・`stores`・`per_store`・`per_store_after_entry`・`national_ratio`、`rank` を返します。`rank` は需要が `min_demand` 以上の地点の中での `per_store_after_entry` の順位で、`min_demand` 未満の地点は外さずに `null` にします。`limit` は使いません。`industries`・`national`・`source` はメッシュのときと同じです。地点の商圏が重なる 250m メッシュは合わせて 8,000 個までです（並べるメッシュ 4,000 個の正方形に商圏 3,000m を足して読むのと同じくらい）。
 
 東京都心（新宿駅、飲食店）で `radius_m=5000&catchment_m=3000` のとき、読むメッシュは 3,090、店は 75,426 件で、data.queria.io から読んで 5.2 秒、ヒープ 48MB に収まりました。
 

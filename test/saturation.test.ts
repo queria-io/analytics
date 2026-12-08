@@ -1,7 +1,7 @@
 import { meshCell, meshCode } from "@queria-io/routes";
 import { describe, expect, it } from "vitest";
 
-import { cellsWithin, type SaturationTable, rankSaturation } from "../src/saturation";
+import { cellsWithin, rankSaturation, type SaturationTable, saturationAt } from "../src/saturation";
 import { makeApp } from "../src/index";
 
 const CENTER = { lng: 139.3952, lat: 35.6713 };
@@ -78,6 +78,60 @@ describe("rankSaturation", () => {
     const ranked = rankSaturation({ ...options, minDemand: 500 }, demand, stores);
 
     expect(ranked.map((m) => m.mesh_code)).not.toContain(codeAt(0, 0));
+  });
+});
+
+describe("saturationAt", () => {
+  const demand = new Map([
+    [codeAt(-4, 0), 1000],
+    [codeAt(4, 0), 1000],
+    [codeAt(0, 0), 100],
+  ]);
+  const stores = [0, 1].map(() => ({
+    mesh_code: codeAt(-4, 0),
+    longitude: at(-4, 0).lng,
+    latitude: at(-4, 0).lat,
+  }));
+  const options = { catchment: 500, minDemand: 0, nationalPerStore: 250 };
+
+  it("gives the same value as rankSaturation at a mesh center", () => {
+    const ranked = rankSaturation(
+      { ...options, targets: cellsWithin(at(0, 0), 1500) },
+      demand,
+      stores,
+    );
+    const [east] = saturationAt([at(4, 0)], options, demand, stores);
+    const { rank: _r, mesh_code: _m, lng: _x, lat: _y, ...value } = ranked[0];
+
+    expect(east).toEqual({ rank: 1, ...value });
+  });
+
+  it("keeps the order of the points and ranks those above min_demand", () => {
+    const values = saturationAt(
+      [at(0, 0), at(-4, 0), at(4, 0)],
+      { ...options, minDemand: 500 },
+      demand,
+      stores,
+    );
+
+    expect(values.map((v) => [v.rank, v.demand, v.stores])).toEqual([
+      [null, 100, 0],
+      [2, 1000, 2],
+      [1, 1000, 0],
+    ]);
+  });
+
+  it("counts from the point, not from the center of its mesh", () => {
+    // 300m west of the east mesh center, that mesh center falls outside a 250m catchment
+    const p = {
+      lng: at(4, 0).lng - 300 / (111_320 * Math.cos((CENTER.lat * Math.PI) / 180)),
+      lat: at(4, 0).lat,
+    };
+    const [v] = saturationAt([p], { ...options, catchment: 250 }, demand, stores);
+    const [w] = saturationAt([at(4, 0)], { ...options, catchment: 250 }, demand, stores);
+
+    expect(w.demand).toBe(1000);
+    expect(v.demand).toBe(0);
   });
 });
 
@@ -294,5 +348,46 @@ describe("POST /v1/saturation", () => {
     ).toBe(400);
     // 10km の円は 250m メッシュが 4,000 個を超える
     expect((await post({ center: CENTER, radius_m: 10_000, industry: "58" })).status).toBe(400);
+  });
+
+  it("evaluates each point in the order given", async () => {
+    const far = { lng: CENTER.lng + 0.1, lat: CENTER.lat };
+    const res = await post({
+      points: [
+        { id: "far", ...far },
+        { id: "center", ...CENTER },
+      ],
+      industry: "58",
+      min_demand: 500,
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toContain("application/geo+json");
+    const body = (await res.json()) as {
+      type: string;
+      features: { geometry: unknown; properties: Record<string, unknown> }[];
+    };
+    expect(body).toMatchObject({ type: "FeatureCollection", catchment_m: 1000, min_demand: 500 });
+    expect(body.features.map((f) => f.properties)).toEqual([
+      expect.objectContaining({ id: "far", rank: null, demand: 0, stores: 0 }),
+      expect.objectContaining({ id: "center", rank: 1, demand: 1200, stores: 1 }),
+    ]);
+    expect(body.features[1].geometry).toEqual({
+      type: "Point",
+      coordinates: [CENTER.lng, CENTER.lat],
+    });
+  });
+
+  it("takes points alone and within the meshes it may read", async () => {
+    const points = [CENTER];
+    expect((await post({ points, center: CENTER, radius_m: 500, industry: "58" })).status).toBe(
+      400,
+    );
+    expect((await post({ points, city_code: "13212", industry: "58" })).status).toBe(400);
+    // 100 points about 5km apart: their 3km catchments cover more than 8,000 meshes
+    const spread = Array.from({ length: 100 }, (_, i) => ({
+      lng: CENTER.lng + (i % 10) * 0.05,
+      lat: CENTER.lat + Math.floor(i / 10) * 0.05,
+    }));
+    expect((await post({ points: spread, industry: "58", catchment_m: 3000 })).status).toBe(400);
   });
 });
