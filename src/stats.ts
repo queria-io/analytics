@@ -1,6 +1,6 @@
-// 到達圏の中の人口・世帯・施設 (stats)。Queria の area_profile データセットの profile.mesh_250m (国勢調査の 250m メッシュ
+// 到達圏の中の人口・世帯・施設 (stats)。Queria の area_profile データセットの profile.indicators_by_mesh_250m (国勢調査の 250m メッシュ
 // ごとの人口と世帯、施設の件数) を、到達圏が重なる面積の割合 (@queria-io/routes の meshShares) で按分して合計する。
-// メッシュの中では人が一様に住んでいると仮定する。施設は按分せず、到達圏の端のメッシュだけ profile.mesh_250m_facility の
+// メッシュの中では人が一様に住んでいると仮定する。施設は按分せず、到達圏の端のメッシュだけ profile.facilities の
 // 点が到達圏に入るかで数える
 import {
   cacheApiFooterCache,
@@ -20,9 +20,9 @@ import type { MeshShare, MultiPolygon } from "@queria-io/routes";
 
 import { Unavailable, versionName, type DataOptions, datasetStore } from "./source";
 
-export const MESH_TABLE = "profile.mesh_250m";
-export const FACILITY_TABLE = "profile.mesh_250m_facility";
-export const CITY_TABLE = "profile.mesh_250m_city";
+export const MESH_TABLE = "profile.indicators_by_mesh_250m";
+export const FACILITY_TABLE = "profile.facilities";
+export const CITY_TABLE = "profile.mesh_250m_by_city";
 
 /**
  * 按分して合計する国勢調査の列。応答では census_ を外した名前で返す。年齢は 0〜14・15〜64・65 以上・75 以上・
@@ -78,7 +78,7 @@ export const FACILITY_COLUMNS = [
 ] as const;
 
 /**
- * パーセンタイルの列 (profile.mesh_250m の <指標>_pct_national・_pct_prefecture・_pct_city)。
+ * パーセンタイルの列 (profile.indicators_by_mesh_250m の <指標>_pct_national・_pct_prefecture・_pct_city)。
  * 全国・同じ都道府県・同じ市区町村のメッシュの中で、値がこのメッシュより小さいメッシュの割合 (0〜100)。
  * 応答の名前と、データセットの指標の列
  */
@@ -117,7 +117,7 @@ export type MeshTable = {
   /** withPercentile が true のときだけパーセンタイルの列も読む (meshes を求められたとき) */
   rows: (codes: string[], withPercentile?: boolean) => Promise<MeshRow[]>;
   points: (codes: string[]) => Promise<FacilityPoint[]>;
-  /** 市区町村コードの 250m メッシュ (profile.mesh_250m_city)。テストの表では省いてよい */
+  /** 市区町村コードの 250m メッシュ (profile.mesh_250m_by_city)。テストの表では省いてよい */
   cityMeshes?: (cityCode: string) => Promise<string[]>;
 };
 
@@ -198,7 +198,7 @@ export const edgeMeshes = (shares: MeshShare[]): string[] =>
   shares.filter((s) => s.share < 1).map((s) => s.code);
 
 /**
- * 施設の件数。到達圏に丸ごと入るメッシュは profile.mesh_250m の件数を足し、端のメッシュは点 (points) のうち
+ * 施設の件数。到達圏に丸ごと入るメッシュは profile.indicators_by_mesh_250m の件数を足し、端のメッシュは点 (points) のうち
  * 到達圏に入るものを数える。meshes は施設の件数の行があるメッシュの数
  */
 export const facilitiesOf = (
@@ -273,7 +273,7 @@ const footerCache = () =>
   typeof caches === "undefined" ? undefined : cacheApiFooterCache(caches.default);
 
 /** 1 次メッシュ (上 4 桁) ごとに分けて書いたファイルの、その 1 次メッシュ。分けていなければ undefined */
-const mesh1Of = (file: DataFile) => /mesh1_code=(\d{4})/.exec(file.key)?.[1];
+const mesh80kmOf = (file: DataFile) => /mesh_80km_code=(\d{4})/.exec(file.key)?.[1];
 
 /**
  * 読む行グループの絞り方。メッシュの表は到達圏が重なるメッシュをほぼ全部読むので、最小から最大までの範囲 (span) で読む。
@@ -327,16 +327,16 @@ export const readRows = async <T extends { mesh_code: string }>(
     );
     return rows.flat().filter((r) => wanted.has(r.mesh_code) && keep(r));
   };
-  const parts = files.every(mesh1Of)
+  const parts = files.every(mesh80kmOf)
     ? files.flatMap((f) => {
-        const group = groups.get(mesh1Of(f)!);
+        const group = groups.get(mesh80kmOf(f)!);
         return group ? [read(f, group)] : [];
       })
     : files.map((f) => read(f, codes));
   return (await Promise.all(parts)).flat();
 };
 
-/** Queria のデータセットの refs/heads/main が指すバージョンの profile.mesh_250m と profile.mesh_250m_facility を読む */
+/** Queria のデータセットの refs/heads/main が指すバージョンの profile.indicators_by_mesh_250m と profile.facilities を読む */
 export const fromMeshDataset = (dataset: string, options: DataOptions = {}): LoadMeshes => {
   const store = datasetStore(dataset, options);
   const main = openRef(store, "refs/heads/main");
