@@ -21,7 +21,7 @@
     { "binding": "KEYS", "service": "queria-api-keys" },
   ],
   "observability": { "enabled": true, "head_sampling_rate": 1, "issues": { "enabled": true } },
-  // stg (analytics-stg.queria.io、Cloudflare Access の内側)。キーの照合は queria-api-keys-stg。
+  // stg (analytics.stg.queria.io、Cloudflare Access の内側)。キーの照合は queria-api-keys-stg。
   // データは本番と同じ data.queria.io の公開データセットを読むだけ。
   // named env はバインディングを継承しないので全部書き直す。workers.dev は Access を通らないので出さない
   "env": {
@@ -29,7 +29,7 @@
       "name": "queria-analytics-stg",
       "workers_dev": false,
       "preview_urls": false,
-      "routes": [{ "pattern": "analytics-stg.queria.io", "custom_domain": true }],
+      "routes": [{ "pattern": "analytics.stg.queria.io", "custom_domain": true }],
       "vars": { "DATASET": "queria/routes", "STATS_DATASET": "queria/area_profile" },
       "services": [
         { "binding": "DATA_GATEWAY", "service": "queria-data-gateway", "entrypoint": "Internal" },
