@@ -1,4 +1,4 @@
-import type { Store } from "@queria-io/fdl-js";
+import type { Store } from "@queria-io/fdl";
 import { describe, expect, it } from "vitest";
 import { assetSource, dataOptionsOf, datasetStore, type RangeCache } from "../src/source";
 

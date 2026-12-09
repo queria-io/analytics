@@ -15,7 +15,7 @@ import {
   type Store,
   tableFiles,
   type Version,
-} from "@queria-io/fdl-js";
+} from "@queria-io/fdl";
 import type { MeshShare, MultiPolygon } from "@queria-io/routes";
 
 import { Unavailable, versionName, type DataOptions, datasetStore } from "./source";
