@@ -8,6 +8,7 @@
     "self-host": "wrangler deploy -c wrangler.self-host.jsonc",
     "mirror": "sh scripts/mirror.sh",
     "deploy": "wrangler deploy",
+    "deploy:stg": "wrangler deploy --env stg",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "check": "oxlint && oxfmt --check .",
