@@ -12,7 +12,7 @@ import {
   type Store,
   tableFiles,
   type Version,
-} from "@queria-io/fdl-js";
+} from "@queria-io/fdl";
 import { type Network, type NetworkOptions, pmtilesNetwork } from "@queria-io/routes";
 import type { Source } from "pmtiles";
 

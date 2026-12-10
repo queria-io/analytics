@@ -11,7 +11,7 @@ importers:
       '@hono/zod-openapi':
         specifier: ^1.6.3
         version: 1.6.3(hono@4.13.23)(zod@4.6.7)
-      '@queria-io/fdl-js':
+      '@queria-io/fdl':
         specifier: ^0.22.1
         version: 0.22.1
       '@queria-io/routes':
@@ -686,8 +686,8 @@ packages:
     resolution: {integrity: sha512-1OoKboqsN8wKQewU+r2Xyt3o4xbwKkCarAdRMk/q1o67UK01hSzz9IoojZop55+1Yqa0mUYnIa9NkRYS4TPcdw==}
     engines: {node: '>=20'}
 
-  '@queria-io/fdl-js@0.22.1':
-    resolution: {integrity: sha512-P1ZNJOczteTgc5eK11f2+B6GEGq8G0S1zjVGofLdXAxuil01HGSUPWMHa+Io7SA7DvrEJ95/DQasf/H36o22hw==}
+  '@queria-io/fdl@0.22.1':
+    resolution: {integrity: sha512-Iyist/hpC52ZYgW5Q9AHJOGYFdfzBQDPvtC8O8DTUnfeKDp69UlX5Mj+WTYIP99415sG4nalBOl+vazMt/5vog==}
     engines: {node: '>=20'}
 
   '@queria-io/routes@0.4.0':
@@ -1809,7 +1809,7 @@ snapshots:
       fzstd: 0.1.1
       hyparquet: 1.32.0
 
-  '@queria-io/fdl-js@0.22.1':
+  '@queria-io/fdl@0.22.1':
     dependencies:
       fzstd: 0.1.1
       hyparquet: 1.32.0
