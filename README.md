@@ -14,10 +14,10 @@ API キーは [queria.io](https://queria.io/settings/developer-keys) で発行�
 
 ### 範囲の中の値（/v1/stats）
 
-人口と世帯は Queria の `area_profile` データセットの `profile.indicators_by_mesh_250m`（250m メッシュごとに 1 行）を、範囲が重なる面積の割合で按分して合計します。メッシュの中では人が一様に住んでいると仮定しています。`stats` はカンマ区切りで複数指定でき、付けても 1 回と数えます。
+人口と世帯は Queria の `area_profile` データセットの `profile.indicators_by_mesh_250m`（250m メッシュごとに 1 行）を、範囲が重なる面積の割合で按分して合計します。メッシュの中では人が一様に住んでいると仮定しています。`stats` はカンマ区切りで複数指定でき、付けても 1 回として扱います。
 
 - `census`: 令和2年国勢調査の 250m メッシュ統計の人口・男女・年齢区分（15 歳未満・15〜64 歳・65 歳以上・75 歳以上・85 歳以上・95 歳以上、それぞれ男女別）・外国人人口・世帯数・世帯人員（1 人〜7 人以上）・核家族世帯・高齢単身世帯・高齢夫婦世帯・6 歳未満や 65 歳以上の世帯員のいる世帯。秘匿のメッシュは年齢や世帯の種類の内訳が無いので、内訳の合計が `population`・`households` に届かないことがあります
-- `facilities`: 範囲の中の閉店を除いた店舗・施設の件数（Queria の poi。自治体の台帳・公的な施設一覧・公式の店舗一覧・Overture Maps を突き合わせて重複を除いたもの）（全体・飲食・食料品・買い物・医療・教育）。範囲に丸ごと入るメッシュは `profile.indicators_by_mesh_250m` の件数を足し、端のメッシュは `profile.facilities` の施設の位置が範囲に入るかで数えます。按分はしません。食品営業許可の台帳がある市区町村で、台帳に載っておらず地図データにだけある飲食店は既定で数えません。数えるときは `include_registry_unlisted=true`（POST は `"include_registry_unlisted": true`）を渡します。`/v1/threshold` と `/v1/saturation` も同じです
+- `facilities`: 範囲の中の閉店を除いた店舗・施設の件数（Queria の poi。自治体の台帳・公的な施設一覧・公式の店舗一覧・Overture Maps を突き合わせて重複を除いたもの）（全体・飲食・食料品・買い物・医療・教育）。範囲に丸ごと入るメッシュは `profile.indicators_by_mesh_250m` の件数を合計し、端のメッシュは `profile.facilities` の施設の位置が範囲に入るかで数えます。按分はしません。食品営業許可の台帳がある市区町村で、台帳に載っておらず地図データにだけある飲食店は既定で数えません。数えるときは `include_registry_unlisted=true`（POST は `"include_registry_unlisted": true`）を渡します。`/v1/threshold` と `/v1/saturation` も同じです
 - `meshes`: 重なる 250m メッシュごとのコード・割合と、按分する前のメッシュの人口・世帯・施設の件数、人口・高齢化率・施設の件数の全国・同じ都道府県・同じ市区町村の 250m メッシュの中のパーセンタイル（`percentile`）。地図にメッシュを塗るときに使います
 
 円や手で描いた範囲の中の値は `/v1/stats` で返します。`stats` を省くと `census` を返します。
@@ -30,9 +30,9 @@ curl -X POST "https://analytics.queria.io/v1/stats?key=qa_..." -H "Content-Type:
   -d '{"area":{"type":"Polygon","coordinates":[[[139.38,35.66],[139.40,35.66],[139.40,35.68],[139.38,35.68],[139.38,35.66]]]},"stats":["census","meshes"]}'
 ```
 
-円は球面上で中心から 64 方位に半径だけ進んだ点を結んだ多角形で、queria.io の SQL の関数 `trade_area_*` の円と同じ頂点です。半径は 10km まで、多角形は外接矩形が 250m メッシュ 20,000 個（約 1,250km²）・頂点 20,000 個までです。多角形の各環の向きは問いません（最初の環を外周、残りを穴とします）。人口の按分と施設の数え方が食い違わないように、辺が交わる多角形、多角形どうしの重なり、外周の外の穴は 400 で断ります。
+円は球面上で中心から 64 方位に半径だけ進んだ点を結んだ多角形で、queria.io の SQL の関数 `trade_area_*` の円と同じ頂点です。半径は 10km まで、多角形は外接矩形が 250m メッシュ 20,000 個（約 1,250km²）・頂点 20,000 個までです。多角形の各環の向きは問いません（最初の環を外周、残りを穴とします）。人口の按分と施設の集計方法が食い違わないように、辺が交わる多角形、多角形どうしの重なり、外周の外の穴は 400 で断ります。
 
-`POST /v1/stats` には、多角形の代わりに `center` と `radius_m` の円か、`city_code`（5 桁の市区町村コード）を渡せます。市区町村は、中心がその市区町村の町丁目に入る 250m メッシュ（`profile.mesh_250m_by_city`）を按分せずに丸ごと数えるので、人口は公表値と 1% ほど違うことがあります（日野市は 189,561 人、公表値は 190,435 人）。政令指定都市と特別区部（13100）は区のメッシュを合わせた範囲です。
+`POST /v1/stats` には、多角形の代わりに `center` と `radius_m` の円か、`city_code`（5 桁の市区町村コード）を渡せます。市区町村は、中心がその市区町村の町丁目に入る 250m メッシュ（`profile.mesh_250m_by_city`）を按分せずに丸ごと集計するので、人口は公表値と 1% ほど違うことがあります（日野市は 189,561 人、公表値は 190,435 人）。政令指定都市と特別区部（13100）は区のメッシュを合わせた範囲です。
 
 人口などが目標の値に届く範囲（限界値商圏）は `/v1/threshold` で返します。`target` は `census` の値の名前（既定 `population`）、`value` が目標の値で、`mode` が `walk`・`car` なら到達圏の分数（1 分刻み）、`circle` なら円の半径（50m 刻み）のうち、値が `value` 以上になる最小のものを返します。
 
@@ -42,7 +42,7 @@ curl "https://analytics.queria.io/v1/threshold?lng=139.3952&lat=35.6713&target=p
 
 応答の `properties` に `minutes` か `radius_m`、上限（徒歩 60 分・車 30 分・半径 10km）までに届いたか（`reached`）、その範囲の `stats` を返します。範囲は広げても値が減らないので、1・2・4・8… と倍にして届く段を見つけ、その間を二分探索します。到達圏は上限の 1/4 の分数まで 1 回探索して輪郭だけ引き直し（`isochroneLevels`）、届かなければ上限まで探索し直します。そのため同じ分数の routes.queria.io の `/v1/isochrone` と輪郭が格子の間隔ほどずれることがあります。日野駅付近（139.3952, 35.6713）では、人口 3 万人に届く円は半径 1,050m、人口 1 万人に届く徒歩は 10 分でした。
 
-候補地を比べるときは、`POST /v1/stats` に `points`（20 地点まで）と、円の `radius_m` か到達圏の `isochrone` を渡します。どの地点にも同じ形の円か到達圏を取り、その中の `stats`（`census`・`facilities`）を地点ごとに返します。値は `/v1/stats` と同じです。候補地の点数付け（どの値をどれだけ重く見るか）は使う側で決めます。
+候補地を比較するときは、`POST /v1/stats` に `points`（20 地点まで）と、円の `radius_m` か到達圏の `isochrone` を渡します。どの地点にも同じ形の円か到達圏を取り、その中の `stats`（`census`・`facilities`）を地点ごとに返します。値は `/v1/stats` と同じです。候補地の点数付け（どの値をどれだけ重く見るか）は使う側で決めます。
 
 ```bash
 curl -X POST "https://analytics.queria.io/v1/stats?key=qa_..." -H "Content-Type: application/json" \
@@ -51,7 +51,7 @@ curl -X POST "https://analytics.queria.io/v1/stats?key=qa_..." -H "Content-Type:
 
 円は `"radius_m":1000`、到達圏は `"isochrone":{"mode":"walk","minutes":10}` のように渡し、到達圏は `direction`・`slope`・`walk_speed` も routes.queria.io の `/v1/isochrone` と同じく渡せます。`points` のときは `meshes` を指定できません。応答は GeoJSON の FeatureCollection で、`features` が `points` と同じ順に並び、`properties` に `id`・`center`・`stats` を返します。`"geometry": true` を渡すと各地点の範囲を `geometry` に入れます（既定は `null`）。道に寄せられない地点は到達圏が空で、値は 0 です。
 
-到達圏は地点ごとに 1 回ずつ計算するので、地点ごとの（分数 ÷ 分数の上限）² の合計を徒歩 20、車 5 までにしています（徒歩は 60 分でも 20 地点、車は 30 分で 5 地点・15 分で 20 地点）。地点は 1 つずつ数え、到達圏の格子と読んだメッシュの行は地点ごとに手放します。手元の `wrangler dev` から data.queria.io を公開の URL で読んで測った結果（`census,facilities`、2 回目）は次のとおりです。地点は新宿の周りに 1km おきに置きました。
+到達圏は地点ごとに 1 回ずつ計算するので、地点ごとの（分数 ÷ 分数の上限）² の合計を徒歩 20、車 5 までにしています（徒歩は 60 分でも 20 地点、車は 30 分で 5 地点・15 分で 20 地点）。地点は 1 つずつ集計し、到達圏の格子と読んだメッシュの行は地点ごとに解放します。手元の `wrangler dev` から data.queria.io を公開の URL で読んで測った結果（`census,facilities`、2 回目）は次のとおりです。地点は新宿の周りに 1km おきに置きました。
 
 | 条件 | 応答時間 |
 |---|---|
@@ -69,13 +69,13 @@ curl -X POST "https://analytics.queria.io/v1/stats?key=qa_..." -H "Content-Type:
 curl "https://analytics.queria.io/v1/saturation?lng=139.3952&lat=35.6713&industry=58&radius_m=3000&catchment_m=1000&key=qa_..."
 ```
 
-地点から `radius_m`（既定 2,000、5,000 まで）の円の中に中心がある 250m メッシュごとに、メッシュの中心から `catchment_m`（既定 1,000、3,000 まで）以内の需要と、業種 `industry`（日本標準産業分類の中分類 2 桁か細分類 4 桁。喫茶店は 7671）の店の数を数えます。`industry` はカンマ区切りで 10 個まで渡せ（例: カフェの競合を喫茶店・ハンバーガー店・食堂, レストランとして数えるなら `7671,7691,7611`）、複数の業種の店は合わせて 1 つの競合として数えます。中分類とその中の細分類（`58,5891` など）は店を 2 回数えるので一緒には渡せません。もう 1 店出したときの 1 店あたりの需要（需要 ÷ (店の数 + 1)）の大きい順に、`limit` 件（既定 50）を返します。
+地点から `radius_m`（既定 2,000、5,000 まで）の円の中に中心がある 250m メッシュごとに、メッシュの中心から `catchment_m`（既定 1,000、3,000 まで）以内の需要と、業種 `industry`（日本標準産業分類の中分類 2 桁か細分類 4 桁。喫茶店は 7671）の店の数を集計します。`industry` はカンマ区切りで 10 個まで渡せ（例: カフェの競合を喫茶店・ハンバーガー店・食堂, レストランとして集計するなら `7671,7691,7611`）、複数の業種の店は合わせて 1 つの競合として集計します。中分類とその中の細分類（`58,5891` など）は店を 2 回数えるので一緒には渡せません。もう 1 店出したときの 1 店あたりの需要（需要 ÷ (店の数 + 1)）の大きい順に、`limit` 件（既定 50）を返します。
 
-- 需要は `demand` で選びます。`population`（既定）・`population_under_15`・`population_15_64`・`population_65_over`・`households` で、中心が `catchment_m` 以内にある 250m メッシュの令和2年国勢調査の値の合計です。住む人だけを数えるので、通勤・通学の人や駅の乗降客は入りません
-- 店は `profile.facilities` の点のうち、位置が `catchment_m` 以内にあるものを数えます。細分類は店名や台帳の業種から決まった店だけに付くので、細分類で数えると中分類より少なくなります。台帳に無い地図データだけの飲食店は、`include_registry_unlisted=true` のときだけ店にも全国の店の数にも入れます
-- 客も店も市区町村の境を越えて数えます。範囲の端のメッシュも、範囲の外の人と店を含めて数えます
+- 需要は `demand` で選びます。`population`（既定）・`population_under_15`・`population_15_64`・`population_65_over`・`households` で、中心が `catchment_m` 以内にある 250m メッシュの令和2年国勢調査の値の合計です。住む人だけを集計するので、通勤・通学の人や駅の乗降客は入りません
+- 店は `profile.facilities` の点のうち、位置が `catchment_m` 以内にあるものを集計します。細分類は店名や台帳の業種から決まった店だけに付くので、細分類で集計すると中分類より少なくなります。台帳に無い地図データだけの飲食店は、`include_registry_unlisted=true` のときだけ店にも全国の店の数にも入れます
+- 客も店も市区町村の境を越えて集計します。範囲の端のメッシュも、範囲の外の人と店を含めて集計します
 - 並べるのは `profile.indicators_by_mesh_250m` に行のある（人か店のある）メッシュだけで、需要が `min_demand`（既定 500）未満のものは外します
-- `national` は同じ表・同じ数え方で全国を数えた値（`profile.indicators_by_industry`。複数の業種は店の数を足します）です。`national_ratio` は各メッシュの値を全国の 1 店あたりの需要で割った倍率です
+- `national` は同じテーブル・同じ集計方法で全国を集計した値（`profile.indicators_by_industry`。複数の業種は店の数を合算します）です。`national_ratio` は各メッシュの値を全国の 1 店あたりの需要で割った倍率です
 
 メッシュの値は範囲に左右されません。範囲はどのメッシュを返すかだけを決めます。地図に塗るときは、円の代わりに `bbox`（西端の経度,南端の緯度,東端の経度,北端の緯度）で表示範囲を渡せます（例: `bbox=139.37,35.66,139.42,35.70&industry=7671&limit=500`）。`bbox` と `lng`・`lat` は一緒に渡せません。並べるメッシュは 4,000 個（約 250km²）までです。
 
@@ -86,7 +86,7 @@ curl -X POST "https://analytics.queria.io/v1/saturation?key=qa_..." -H "Content-
   -d '{"city_code":"13212","industry":"7671","catchment_m":500}'
 ```
 
-市区町村は、中心がその市区町村の町丁目に入る 250m メッシュ（`profile.mesh_250m_by_city`）を並べます。商圏はここでも市区町村の境を越えて数えます。
+市区町村は、中心がその市区町村の町丁目に入る 250m メッシュ（`profile.mesh_250m_by_city`）を並べます。商圏はここでも市区町村の境を越えて集計します。
 
 範囲の代わりに `points`（4,000 地点まで）を渡すと、メッシュの中心の代わりに渡した地点で同じ値を求めます。町丁目の中心を渡せば、メッシュと同じ式で町丁目を塗れます。需要は中心が地点から `catchment_m` 以内にある 250m メッシュの値の合計、店は位置が地点から `catchment_m` 以内にある数で、`industry`・`demand`・`min_demand` もメッシュのときと同じです。
 
@@ -101,7 +101,7 @@ curl -X POST "https://analytics.queria.io/v1/saturation?key=qa_..." -H "Content-
 
 ## セルフホスト
 
-自分の Cloudflare アカウントの Worker として、同じ APIを動かせます。API は、自分の R2 バケットにコピーした経路タイルと 250m メッシュの表を読みます。data.queria.io から取るのはコピーするときだけで、API を呼ぶたびには取りません。Node.js・pnpm・[uv](https://docs.astral.sh/uv/) を使います。
+自分の Cloudflare アカウントの Worker として、同じ APIを動かせます。API は、自分の R2 バケットにコピーした経路タイルと 250m メッシュのテーブルを読みます。data.queria.io から取るのはコピーするときだけで、API を呼ぶたびには取りません。Node.js・pnpm・[uv](https://docs.astral.sh/uv/) を使います。
 
 ```bash
 pnpm install
@@ -126,9 +126,9 @@ pnpm self-host
 
 `https://analytics.<アカウントのサブドメイン>.workers.dev` で API が動きます。設定は [`wrangler.self-host.jsonc`](wrangler.self-host.jsonc) にあります。
 
-- `pnpm mirror` は [`fdl mirror`](https://fdl.queria.io/reference/cli#fdl-mirror) で、経路タイル（`queria/routes`）と、250m メッシュの表（`queria/area_profile`）の今のバージョンを `s3://analytics-data/datasets/<データセット>/` にコピーします。data.queria.io への要求は 1 分に 200 回までに間引くので、トークンなしの上限（IP アドレスごとに 1 分 300 回）の中でコピーできます。バケット名を変えるときは `R2_BUCKET` に入れ、`wrangler.self-host.jsonc` の `bucket_name` も合わせます
+- `pnpm mirror` は [`fdl mirror`](https://fdl.queria.io/reference/cli#fdl-mirror) で、経路タイル（`queria/routes`）と、250m メッシュのテーブル（`queria/area_profile`）の今のバージョンを `s3://analytics-data/datasets/<データセット>/` にコピーします。data.queria.io への要求は 1 分に 200 回までに間引くので、トークンなしの上限（IP アドレスごとに 1 分 300 回）の中でコピーできます。バケット名を変えるときは `R2_BUCKET` に入れ、`wrangler.self-host.jsonc` の `bucket_name` も合わせます
 - Queria のデータは更新されます。最新のデータにするのは必要なときだけで構いません。そのときは `pnpm mirror` をもう一度実行します。コピー済みのファイルは飛ばすので、新しいファイルだけをコピーします。`pnpm mirror --prune` で、今のバージョンが使わない古いファイルをバケットから消せます
-- データの更新を引き受ける代わりに、API の呼び出しに Queria への依存も料金もありません
+- データの更新は自分で行います。その代わり、API の呼び出しに Queria への依存も料金もありません
 - 同じアカウントに routes（`routes-data`）をセルフホスト済みなら、同じバケットを指して `pnpm mirror` を共用できます。`wrangler.self-host.jsonc` の `bucket_name` を `routes-data` に変えます
 - API キーの照合と回数の上限は付けていません。外に公開するときは、Cloudflare の WAF のレート制限などで上限をかけます
 - 入力の座標は Queria に送られません。API の呼び出しで Queria に届く通信はありません
