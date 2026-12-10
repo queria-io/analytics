@@ -126,6 +126,36 @@ describe("facilitiesOf", () => {
     });
   });
 
+  it("leaves out the map-only food places unless asked", () => {
+    const shares = [
+      { code: "5339452611", share: 0.5 },
+      { code: "5339452612", share: 1 },
+    ];
+    const rows = [
+      { mesh_code: "5339452611", facility_count: 9n, food_count: 4n },
+      { mesh_code: "5339452612", facility_count: 3n, food_count: 1n, registry_unlisted_count: 2n },
+    ];
+    const points = [
+      { mesh_code: "5339452611", longitude: 0.2, latitude: 0.2, category: "food" },
+      {
+        mesh_code: "5339452611",
+        longitude: 0.3,
+        latitude: 0.2,
+        category: "food",
+        registry_unlisted: true,
+      },
+    ];
+
+    expect(facilitiesOf(shares, rows, points, square)).toMatchObject({
+      facility_count: 4,
+      food_count: 2,
+    });
+    expect(facilitiesOf(shares, rows, points, square, true)).toMatchObject({
+      facility_count: 7,
+      food_count: 5,
+    });
+  });
+
   it("counts only the meshes that have facility rows", () => {
     const shares = [{ code: "5339452611", share: 1 }];
     const rows = [{ mesh_code: "5339452611", census_population: 50n }];
