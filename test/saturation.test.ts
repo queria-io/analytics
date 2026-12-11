@@ -149,7 +149,7 @@ const table: SaturationTable = {
         ["58", "飲食料品小売業", 300],
         ["7671", "喫茶店", 100],
       ]
-        .filter(([code]) => codes.includes(String(code)))
+        .filter(([code]) => codes?.includes(String(code)) ?? true)
         .map(([code, name, count]) => [
           String(code),
           {
@@ -389,5 +389,27 @@ describe("POST /v1/saturation", () => {
       lat: CENTER.lat + Math.floor(i / 10) * 0.05,
     }));
     expect((await post({ points: spread, industry: "58", catchment_m: 3000 })).status).toBe(400);
+  });
+});
+
+describe("GET /v1/industries", () => {
+  it("lists the industries with their level and stores", async () => {
+    const res = await app.request("/v1/industries", {}, env);
+    const body = (await res.json()) as Record<string, unknown>;
+
+    expect(res.status).toBe(200);
+    expect(body).toMatchObject({
+      industries: [
+        { code: "58", name: "飲食料品小売業", level: "middle", stores: 300 },
+        { code: "7671", name: "喫茶店", level: "detail", stores: 100 },
+      ],
+      source: { dataset: "queria/area_profile", version: "area_profile-20261202-abcdef12" },
+    });
+  });
+
+  it("rejects POST", async () => {
+    const res = await app.request("/v1/industries", { method: "POST" }, env);
+
+    expect(res.status).toBe(405);
   });
 });

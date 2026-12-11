@@ -5,6 +5,7 @@ Queria の分析の API（`analytics.queria.io`）。利用者が決めた範囲
 - `/v1/stats`: 円・多角形・市区町村・候補地ごとの円か到達圏の中の人口・世帯・施設
 - `/v1/threshold`: 人口などが目標の値に届く到達圏の分数か円の半径（限界値商圏）
 - `/v1/saturation`: 需要に対して店・施設が少ない 250m メッシュの順位と、渡した地点ごとの同じ値
+- `/v1/industries`: `/v1/saturation` に渡せる業種の一覧
 
 決まった単位（地点・町丁目・市区町村・法人）の作り置きの値は [profile](https://github.com/queria-io/profile)、到達圏と所要時間そのものは [routes](https://github.com/queria-io/routes) が返します。到達圏は routes と同じ npm の `@queria-io/routes` で計算します。
 
@@ -80,6 +81,12 @@ curl "https://analytics.queria.io/v1/saturation?lng=139.3952&lat=35.6713&industr
 メッシュの値は範囲に左右されません。範囲はどのメッシュを返すかだけを決めます。地図に塗るときは、円の代わりに `bbox`（西端の経度,南端の緯度,東端の経度,北端の緯度）で表示範囲を渡せます（例: `bbox=139.37,35.66,139.42,35.70&industry=7671&limit=500`）。`bbox` と `lng`・`lat` は一緒に渡せません。並べるメッシュは 4,000 個（約 250km²）までです。
 
 範囲を多角形や市区町村で渡すときは `POST /v1/saturation` で呼びます。範囲は `POST /v1/stats` と同じく、`area`（GeoJSON の Polygon・MultiPolygon。到達圏の応答もそのまま渡せます）、`center` と `radius_m` の円、`city_code`（5 桁の市区町村コード）のどれか 1 つで渡します。ほかの値は GET と同じ名前で JSON に入れます。並べるメッシュは 4,000 個（約 250km²）までです。
+
+`industry` に渡せる業種の一覧（コード・名前・中分類か細分類か・全国の店の数）は `GET /v1/industries` で返します。店のある業種だけが入ります。
+
+```bash
+curl "https://analytics.queria.io/v1/industries?key=qa_..."
+```
 
 ```bash
 curl -X POST "https://analytics.queria.io/v1/saturation?key=qa_..." -H "Content-Type: application/json" \
