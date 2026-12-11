@@ -1,22 +1,22 @@
 // 需要に対して店が少ない地域 (/v1/saturation)。範囲の中の 250m メッシュごとに、メッシュの中心から catchment_m 以内の
 // 需要 (国勢調査の人口など) と同じ業種の店の数を数え、「もう 1 店出したときの 1 店あたりの需要」で並べる。
-// 客も店も市区町村の境を越えて数える。需要は Queria の area_profile データセットの profile.mesh_250m、
-// 店は profile.mesh_250m_facility、全国の 1 店あたりの需要は profile.industry を読む
+// 客も店も市区町村の境を越えて数える。需要は Queria の area_profile データセットの profile.indicators_by_mesh_250m、
+// 店は profile.facilities、全国の 1 店あたりの需要は profile.indicators_by_industry を読む
 import {
   openParquet,
   openRef,
   readRows as readParquetRows,
   tableFiles,
   type Version,
-} from "@queria-io/fdl-js";
+} from "@queria-io/fdl";
 import { type Cell, meshCell, meshCode, type MultiPolygon } from "@queria-io/routes";
 
 import { Unavailable, versionName, type DataOptions, datasetStore } from "./source";
 import { FACILITY_TABLE, insideOf, MESH_TABLE, readRows } from "./stats";
 
-export const INDUSTRY_TABLE = "profile.industry";
+export const INDUSTRY_TABLE = "profile.indicators_by_industry";
 
-/** 需要に選べる profile.mesh_250m の列。応答と profile.industry では census_ を外した名前 */
+/** 需要に選べる profile.indicators_by_mesh_250m の列。応答と profile.indicators_by_industry では census_ を外した名前 */
 export const DEMANDS = [
   "population",
   "population_under_15",
@@ -29,7 +29,7 @@ export type Demand = (typeof DEMANDS)[number];
 /** 店 1 件 */
 export type Store = { mesh_code: string; longitude: number; latitude: number };
 
-/** 業種ごとの全国の店の数と、全国の需要の合計 (profile.industry の 1 行) */
+/** 業種ごとの全国の店の数と、全国の需要の合計 (profile.indicators_by_industry の 1 行) */
 export type Industry = {
   industry_code: string;
   industry_name: string;
@@ -186,7 +186,7 @@ const measureOf = (
 /**
  * targets の 250m メッシュを、中心から catchment m 以内の需要 ÷ (店の数 + 1) の大きい順に並べる。
  * 需要は中心が catchment m 以内にあるメッシュの値の合計、店は位置が catchment m 以内にある数。
- * 並べるのは profile.mesh_250m に行のある (人か店のある) メッシュで、需要が minDemand 未満のものは外す
+ * 並べるのは profile.indicators_by_mesh_250m に行のある (人か店のある) メッシュで、需要が minDemand 未満のものは外す
  */
 export const rankSaturation = (
   { targets, catchment, minDemand, nationalPerStore }: SaturationOptions,

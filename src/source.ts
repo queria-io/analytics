@@ -1,5 +1,5 @@
 // 経路タイルの置き場。Queria の routes データセット (FDL のリポジトリ) の refs/heads/main が指すバージョンの
-// main.tiles (アーカイブごとに name とアセットの sha256) を読み、PMTiles をアセットから HTTP の Range で読む。
+// tilesets.tilesets (アーカイブごとに name とアセットの sha256) を読み、PMTiles をアセットから HTTP の Range で読む。
 // 経路タイルを作り直して main が進めば、デプロイなしで読む先が切り替わる
 import {
   type HttpOptions,
@@ -12,11 +12,11 @@ import {
   type Store,
   tableFiles,
   type Version,
-} from "@queria-io/fdl-js";
+} from "@queria-io/fdl";
 import { type Network, type NetworkOptions, pmtilesNetwork } from "@queria-io/routes";
 import type { Source } from "pmtiles";
 
-export const TILES_TABLE = "main.tiles";
+export const TILES_TABLE = "tilesets.tilesets";
 
 /** 経路タイルを読めなかった (502 internal で返す) */
 export class Unavailable extends Error {}
@@ -31,7 +31,7 @@ export type Loaded = {
   network: (mode: string, options?: NetworkOptions) => Network;
 };
 
-/** バージョンの main.tiles の行 (アーカイブの名前 → アセットの sha256) */
+/** バージョンの tilesets.tilesets の行 (アーカイブの名前 → アセットの sha256) */
 const archives = async (store: Store, v: Version): Promise<Map<string, string>> => {
   const files = tableFiles(v, TILES_TABLE);
   if (!files) throw new Unavailable(`${TILES_TABLE} is missing`);
