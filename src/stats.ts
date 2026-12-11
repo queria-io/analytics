@@ -93,9 +93,16 @@ export const PERCENTILE_COLUMNS = Object.values(PERCENTILE_OF).flatMap((c) =>
   SCOPES.map((s) => `${c}_pct_${s}` as const),
 );
 
+/**
+ * 件数に数えていない、食品営業許可の台帳がある区市町村で台帳に載っていない地図データだけの飲食店 (中分類 76・77) の数。
+ * 含めて数えるときは facility_count と food_count に足す
+ */
+export const UNLISTED_COLUMN = "registry_unlisted_count";
+
 type Column =
   | (typeof CENSUS_COLUMNS)[number]
   | (typeof FACILITY_COLUMNS)[number]
+  | typeof UNLISTED_COLUMN
   | (typeof PERCENTILE_COLUMNS)[number];
 
 export type MeshRow = { mesh_code: string } & Partial<Record<Column, number | bigint | null>>;
@@ -106,6 +113,8 @@ export type FacilityPoint = {
   longitude: number;
   latitude: number;
   category: string | null;
+  /** 台帳に無い地図データだけの飲食店。既定では数えない */
+  registry_unlisted?: boolean | null;
 };
 
 /**
@@ -206,17 +215,24 @@ export const facilitiesOf = (
   rows: MeshRow[],
   points: FacilityPoint[],
   area: MultiPolygon,
+  includeUnlisted = false,
 ): Sums => {
   const byCode = byCodeOf(rows);
-  const inner = sumOf(
-    shares.filter((s) => s.share >= 1),
-    byCode,
-    FACILITY_COLUMNS,
-    (c) => c,
-  );
+  const whole = shares.filter((s) => s.share >= 1);
+  const counts = sumOf(whole, byCode, FACILITY_COLUMNS, (c) => c);
+  // 台帳に無い店は飲食店 (food) だけなので、含めるときは全体と food に足す
+  const unlisted = includeUnlisted
+    ? sumOf(whole, byCode, [UNLISTED_COLUMN], (c) => c)[UNLISTED_COLUMN]
+    : 0;
+  const inner: Record<string, number> = {
+    ...counts,
+    facility_count: counts.facility_count + unlisted,
+    food_count: counts.food_count + unlisted,
+  };
   const edge = new Set(edgeMeshes(shares));
   const inside = insideOf(area);
   const counted = points
+    .filter((p) => includeUnlisted || !p.registry_unlisted)
     .filter((p) => edge.has(p.mesh_code) && inside([p.longitude, p.latitude]))
     .flatMap((p) => ["facility_count", ...(p.category ? [`${p.category}_count`] : [])]);
   const count = (c: string) => inner[c] + counted.filter((k) => k === c).length;
@@ -253,7 +269,11 @@ const percentileOf = (row: MeshRow | undefined) => {
 };
 
 /** 重なる割合は小数 4 桁に丸める。行の無いメッシュは値とパーセンタイルを null にする */
-export const meshValuesOf = (shares: MeshShare[], rows: MeshRow[]): MeshValue[] => {
+export const meshValuesOf = (
+  shares: MeshShare[],
+  rows: MeshRow[],
+  includeUnlisted = false,
+): MeshValue[] => {
   const byCode = byCodeOf(rows);
   return shares.map(({ code, share }) => {
     const row = byCode.get(code);
@@ -262,7 +282,10 @@ export const meshValuesOf = (shares: MeshShare[], rows: MeshRow[]): MeshValue[] 
       share: Math.round(share * 1e4) / 1e4,
       population: num(row?.census_population),
       households: num(row?.census_households),
-      facilities: num(row?.facility_count),
+      facilities:
+        includeUnlisted && row?.facility_count != null
+          ? Number(row.facility_count) + Number(row[UNLISTED_COLUMN] ?? 0)
+          : num(row?.facility_count),
       percentile: percentileOf(row),
     };
   });
@@ -347,8 +370,8 @@ export const fromMeshDataset = (dataset: string, options: DataOptions = {}): Loa
     if (!meshFiles) throw new Unavailable(`${MESH_TABLE} is missing`);
     // 施設の点の表は facilities を求められたときだけ読む。無いバージョンでも census と meshes は返す
     const pointFiles = tableFiles(v, FACILITY_TABLE);
-    const meshColumns = ["mesh_code", ...CENSUS_COLUMNS, ...FACILITY_COLUMNS];
-    const pointColumns = ["mesh_code", "longitude", "latitude", "category"];
+    const meshColumns = ["mesh_code", ...CENSUS_COLUMNS, ...FACILITY_COLUMNS, UNLISTED_COLUMN];
+    const pointColumns = ["mesh_code", "longitude", "latitude", "category", "registry_unlisted"];
     return {
       version: versionName(v, dataset.split("/").at(-1)!),
       rows: async (codes, withPercentile = false) =>

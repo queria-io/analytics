@@ -138,10 +138,10 @@ describe("saturationAt", () => {
 const table: SaturationTable = {
   version: "area_profile-20261202-abcdef12",
   demand: async (codes) => new Map(codes.includes(codeAt(0, 0)) ? [[codeAt(0, 0), 1200]] : []),
-  // 58 の店が中心に 1 件、7671 の店が中心に 1 件
-  stores: async (_codes, industries) =>
-    ["58", "7671"]
-      .filter((code) => industries.includes(code))
+  // 58 の店が中心に 1 件、7671 の店が中心に 1 件。7671 には台帳に無い地図データだけの店がもう 1 件
+  stores: async (_codes, industries, includeUnlisted) =>
+    [["58"], ["7671"], ...(includeUnlisted ? [["7671"]] : [])]
+      .filter(([code]) => industries.includes(code))
       .map(() => ({ mesh_code: codeAt(0, 0), longitude: CENTER.lng, latitude: CENTER.lat })),
   industries: async (codes) =>
     new Map(
@@ -156,6 +156,7 @@ const table: SaturationTable = {
             industry_code: String(code),
             industry_name: String(name),
             facility_count: Number(count),
+            registry_unlisted_count: code === "7671" ? 20 : 0,
             population: 120_000,
             population_under_15: 15_000,
             population_15_64: 70_000,
@@ -205,6 +206,19 @@ describe("GET /v1/saturation", () => {
       ],
       national: { demand: 120_000, stores: 400, per_store: 300 },
       meshes: [{ stores: 2, per_store_after_entry: 400 }],
+    });
+  });
+
+  it("leaves out the map-only food places unless asked", async () => {
+    const q = `lng=${CENTER.lng}&lat=${CENTER.lat}&industry=7671`;
+
+    expect(await (await get(q)).json()).toMatchObject({
+      national: { stores: 100 },
+      meshes: [{ stores: 1 }],
+    });
+    expect(await (await get(`${q}&include_registry_unlisted=true`)).json()).toMatchObject({
+      national: { stores: 120 },
+      meshes: [{ stores: 2 }],
     });
   });
 

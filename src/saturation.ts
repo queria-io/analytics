@@ -34,14 +34,16 @@ export type Industry = {
   industry_code: string;
   industry_name: string;
   facility_count: number;
+  /** 台帳に無い地図データだけの飲食店の数 (facility_count には入らない) */
+  registry_unlisted_count: number;
 } & Record<Demand, number>;
 
 export type SaturationTable = {
   version: string;
   /** メッシュコードの需要。行の無いメッシュは返さない */
   demand: (codes: string[], demand: Demand) => Promise<Map<string, number | null>>;
-  /** メッシュコードの、業種 (産業分類の中分類 2 桁か細分類 4 桁) のどれかに当たる店 */
-  stores: (codes: string[], industries: string[]) => Promise<Store[]>;
+  /** メッシュコードの、業種 (産業分類の中分類 2 桁か細分類 4 桁) のどれかに当たる店。includeUnlisted なら台帳に無い地図データだけの飲食店も入れる */
+  stores: (codes: string[], industries: string[], includeUnlisted: boolean) => Promise<Store[]>;
   /** 業種の全国の値。表に無い業種は入らない */
   industries: (codes: string[]) => Promise<Map<string, Industry>>;
 };
@@ -275,16 +277,25 @@ export const fromSaturationDataset = (
         );
         return new Map(rows.map((r) => [r.mesh_code, num(r[column])]));
       },
-      stores: async (codes, industries) => {
+      stores: async (codes, industries, includeUnlisted) => {
         // 2 桁は中分類 (industry_code)、4 桁は細分類 (industry_detail_code) と比べる
         const wanted = new Set(industries);
         const rows = await readRows<Store & Record<string, unknown>>(
           store,
           files(FACILITY_TABLE),
           codes,
-          ["mesh_code", "longitude", "latitude", "industry_code", "industry_detail_code"],
+          [
+            "mesh_code",
+            "longitude",
+            "latitude",
+            "industry_code",
+            "industry_detail_code",
+            "registry_unlisted",
+          ],
           "span",
-          (r) => wanted.has(String(r.industry_code)) || wanted.has(String(r.industry_detail_code)),
+          (r) =>
+            (includeUnlisted || r.registry_unlisted !== true) &&
+            (wanted.has(String(r.industry_code)) || wanted.has(String(r.industry_detail_code))),
         );
         return rows.map(({ mesh_code, longitude, latitude }) => ({
           mesh_code,
@@ -309,6 +320,7 @@ export const fromSaturationDataset = (
                 industry_code: String(row.industry_code),
                 industry_name: String(row.industry_name),
                 facility_count: Number(row.facility_count),
+                registry_unlisted_count: Number(row.registry_unlisted_count ?? 0),
                 ...(Object.fromEntries(DEMANDS.map((d) => [d, Number(row[d])])) as Record<
                   Demand,
                   number

@@ -357,6 +357,7 @@ export const makeApp = (
     table: MeshTable,
     area: MultiPolygon,
     asked: Stat[],
+    includeUnlisted: boolean,
     rowsOf: (codes: string[], withPercentile: boolean) => Promise<MeshRow[]> = table.rows,
   ) => {
     const shares = meshShares(area, 250);
@@ -378,11 +379,11 @@ export const makeApp = (
       }),
       ...(asked.includes("facilities") && {
         facilities: {
-          ...facilitiesOf(shares, rows, points, area),
+          ...facilitiesOf(shares, rows, points, area, includeUnlisted),
           source: source(FACILITY_ATTRIBUTION),
         },
       }),
-      ...(asked.includes("meshes") && { meshes: meshValuesOf(shares, rows) }),
+      ...(asked.includes("meshes") && { meshes: meshValuesOf(shares, rows, includeUnlisted) }),
     };
   };
 
@@ -424,6 +425,14 @@ export const makeApp = (
         return asked as Stat[];
       })
       .openapi({ type: "string", example: "census,facilities", description });
+
+  const UNLISTED_DESCRIPTION =
+    "true なら、食品営業許可の台帳がある市区町村で台帳に載っていない地図データだけの飲食店も店の数に入れる。既定は入れない";
+  const UnlistedQuery = z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((v) => v === "true")
+    .openapi({ type: "boolean", description: UNLISTED_DESCRIPTION });
 
   const AreaFeature = z
     .object({
@@ -475,9 +484,10 @@ export const makeApp = (
     asked: Stat[],
     properties: { center?: { lng: number; lat: number }; radius_m?: number },
     cacheControl: string,
+    includeUnlisted: boolean,
   ) => {
     const table = await loadStats(c.env, waitUntilOf(c)).catch(unavailable);
-    const found = await statsIn(c.env, table, area, asked);
+    const found = await statsIn(c.env, table, area, asked, includeUnlisted);
     return c.json(
       {
         type: "Feature" as const,
@@ -508,19 +518,21 @@ export const makeApp = (
         lat: z.coerce.number().pipe(Lat).openapi({ example: 35.6713 }),
         radius_m: z.coerce.number().pipe(Radius).openapi({ example: 1000 }),
         stats: statsQuery(["census"], STATS_DESCRIPTION),
+        include_registry_unlisted: UnlistedQuery,
       }),
     },
     responses: statsResponses,
   });
 
   app.openapi(statsGetRoute, async (c) => {
-    const { lng, lat, radius_m, stats } = c.req.valid("query");
+    const { lng, lat, radius_m, stats, include_registry_unlisted } = c.req.valid("query");
     return statsFeature(
       c,
       circle(lng, lat, radius_m),
       stats,
       { center: { lng, lat }, radius_m },
       "private, max-age=3600",
+      include_registry_unlisted,
     );
   });
 
@@ -587,6 +599,10 @@ export const makeApp = (
   });
 
   const StatsRequest = AreaRequest.extend({
+    include_registry_unlisted: z
+      .boolean()
+      .default(false)
+      .openapi({ description: UNLISTED_DESCRIPTION }),
     radius_m: Radius.optional().openapi({
       description: "円の半径 (m)。center か points と一緒に渡す",
     }),
@@ -728,6 +744,7 @@ export const makeApp = (
     shape: { radius_m: number } | { isochrone: z.infer<typeof IsochroneArea> },
     stats: Stat[],
     geometry: boolean,
+    includeUnlisted: boolean,
   ) => {
     const table = await loadStats(c.env, waitUntilOf(c)).catch(unavailable);
     // 地点の周りの範囲を作って use に渡す。到達圏は範囲を作って数えるまでを枠の中で行い、格子も読んだ行も
@@ -770,7 +787,7 @@ export const makeApp = (
         properties: {
           ...(id !== undefined && { id }),
           center: { lng, lat },
-          stats: await statsIn(c.env, table, polygon, stats),
+          stats: await statsIn(c.env, table, polygon, stats, includeUnlisted),
         },
       }));
     // 地点は 1 つずつ数える。持つメモリは 1 地点分で済む
@@ -798,7 +815,14 @@ export const makeApp = (
     "area、center と radius_m、city_code、points と radius_m、points と isochrone のどれか 1 つの組で渡してください";
 
   app.openapi(statsPostRoute, async (c) => {
-    const { stats, points, isochrone: iso, geometry, ...input } = c.req.valid("json");
+    const {
+      stats,
+      points,
+      isochrone: iso,
+      geometry,
+      include_registry_unlisted: unlisted,
+      ...input
+    } = c.req.valid("json");
     if (!points) {
       if (iso) return bad(c, COMBINATIONS);
       const found = await areaOf(c.env, input, waitUntilOf(c));
@@ -808,7 +832,7 @@ export const makeApp = (
               "Cache-Control": "no-store",
             })
           : bad(c, found.error);
-      return statsFeature(c, found.polygon, stats, found.properties, "no-store");
+      return statsFeature(c, found.polygon, stats, found.properties, "no-store", unlisted);
     }
     const { area, center, radius_m, city_code } = input;
     if (area || center || city_code || (radius_m === undefined) === (iso === undefined))
@@ -818,7 +842,8 @@ export const makeApp = (
         c,
         "stats: points のときは meshes を指定できません。地図に塗るときは地点ごとに呼んでください",
       );
-    if (radius_m !== undefined) return pointsStats(c, points, { radius_m }, stats, geometry);
+    if (radius_m !== undefined)
+      return pointsStats(c, points, { radius_m }, stats, geometry, unlisted);
     if (!iso) return bad(c, COMBINATIONS);
     const scale = scaleOf(iso.mode, iso.walk_speed);
     const { maxMinutes } = MODES[iso.mode];
@@ -833,7 +858,7 @@ export const makeApp = (
         c,
         `points: ${iso.mode} ${iso.minutes} 分の到達圏は ${Math.floor(POINTS_LIMITS[iso.mode] / share)} 地点までにしてください`,
       );
-    return pointsStats(c, points, { isochrone: iso }, stats, geometry);
+    return pointsStats(c, points, { isochrone: iso }, stats, geometry, unlisted);
   });
 
   const Threshold = z
@@ -917,6 +942,7 @@ export const makeApp = (
           [],
           "census のほかに返すもの (facilities・meshes) をカンマ区切りで指定する。census は必ず返す",
         ),
+        include_registry_unlisted: UnlistedQuery,
       }),
     },
     responses: {
@@ -933,8 +959,18 @@ export const makeApp = (
   });
 
   app.openapi(thresholdRoute, async (c) => {
-    const { lng, lat, target, value, mode, direction, slope, walk_speed, stats } =
-      c.req.valid("query");
+    const {
+      lng,
+      lat,
+      target,
+      value,
+      mode,
+      direction,
+      slope,
+      walk_speed,
+      stats,
+      include_registry_unlisted,
+    } = c.req.valid("query");
     const asked: Stat[] = ["census", ...stats.filter((s) => s !== "census")];
     const table = await loadStats(c.env, waitUntilOf(c)).catch(unavailable);
     // 段 (分か、半径の刻み) を 1 つずつ広げて、値が value に届く最小の段を探す。from までは届かないと分かっている。
@@ -961,7 +997,12 @@ export const makeApp = (
       const step = await firstReaching(max, value, valueAt, from);
       if (step === undefined && !last) return undefined;
       const area = areaAt(step ?? max);
-      return { area, step, max, stats: await statsIn(c.env, table, area, asked, rowsOf) };
+      return {
+        area,
+        step,
+        max,
+        stats: await statsIn(c.env, table, area, asked, include_registry_unlisted, rowsOf),
+      };
     };
     // 到達圏は、まず上限の 1/4 の分数まで探索し、そこで届かなければ上限まで探索し直す。目標の多くは短い分数で
     // 届くので、上限まで探索する手間 (時間は分数の 2 乗ほど) を省ける。探索した格子と読んだ行は、段の探索と
@@ -1180,6 +1221,7 @@ export const makeApp = (
     catchment_m: number;
     demand: (typeof DEMANDS)[number];
     min_demand: number;
+    include_registry_unlisted: boolean;
     limit: number;
   };
 
@@ -1202,11 +1244,15 @@ export const makeApp = (
     // 全国の需要はどの業種の行も同じ。店は業種の合計
     const national = {
       demand: industries[0][q.demand],
-      stores: industries.reduce((s, i) => s + i.facility_count, 0),
+      stores: industries.reduce(
+        (s, i) =>
+          s + i.facility_count + (q.include_registry_unlisted ? i.registry_unlisted_count : 0),
+        0,
+      ),
     };
     const [demand, stores] = await Promise.all([
       table.demand(codes, q.demand),
-      table.stores(codes, q.industry),
+      table.stores(codes, q.industry, q.include_registry_unlisted),
     ]).catch(unavailable);
     const nationalPerStore = national.stores ? national.demand / national.stores : null;
     return {
@@ -1305,6 +1351,7 @@ export const makeApp = (
         catchment_m: z.coerce.number().pipe(Catchment).default(1000),
         demand: Demand.default("population"),
         min_demand: z.coerce.number().pipe(MinDemand).default(500),
+        include_registry_unlisted: UnlistedQuery,
         limit: z.coerce.number().pipe(Limit).default(50),
       }),
     },
@@ -1357,6 +1404,10 @@ export const makeApp = (
     catchment_m: Catchment.default(1000),
     demand: Demand.default("population"),
     min_demand: MinDemand.default(500),
+    include_registry_unlisted: z
+      .boolean()
+      .default(false)
+      .openapi({ description: UNLISTED_DESCRIPTION }),
     limit: Limit.default(50),
   }).openapi("SaturationRequest");
 
