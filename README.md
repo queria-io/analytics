@@ -5,6 +5,7 @@ Queria の分析の API（`analytics.queria.io`）。利用者が決めた範囲
 - `/v1/stats`: 円・多角形・市区町村・候補地ごとの円か到達圏の中の人口・世帯・施設
 - `/v1/threshold`: 人口などが目標の値に届く到達圏の分数か円の半径（限界値商圏）
 - `/v1/saturation`: 需要に対して店・施設が少ない 250m メッシュの順位と、渡した地点ごとの同じ値
+- `/v1/industries`: `/v1/saturation` に渡せる業種の一覧
 
 決まった単位（地点・町丁目・市区町村・法人）の作り置きの値は [profile](https://github.com/queria-io/profile)、到達圏と所要時間そのものは [routes](https://github.com/queria-io/routes) が返します。到達圏は routes と同じ npm の `@queria-io/routes` で計算します。
 
@@ -51,7 +52,7 @@ curl -X POST "https://analytics.queria.io/v1/stats?key=qa_..." -H "Content-Type:
 
 円は `"radius_m":1000`、到達圏は `"isochrone":{"mode":"walk","minutes":10}` のように渡し、到達圏は `direction`・`slope`・`walk_speed` も routes.queria.io の `/v1/isochrone` と同じく渡せます。`points` のときは `meshes` を指定できません。応答は GeoJSON の FeatureCollection で、`features` が `points` と同じ順に並び、`properties` に `id`・`center`・`stats` を返します。`"geometry": true` を渡すと各地点の範囲を `geometry` に入れます（既定は `null`）。道に寄せられない地点は到達圏が空で、値は 0 です。
 
-到達圏は地点ごとに 1 回ずつ計算するので、地点ごとの（分数 ÷ 分数の上限）² の合計を徒歩 20、車 5 までにしています（徒歩は 60 分でも 20 地点、車は 30 分で 5 地点・15 分で 20 地点）。地点は 1 つずつ集計し、到達圏の格子と読んだメッシュの行は地点ごとに解放します。手元の `wrangler dev` から data.queria.io を公開の URL で読んで測った結果（`census,facilities`、2 回目）は次のとおりです。地点は新宿の周りに 1km おきに置きました。
+到達圏は地点ごとに 1 回ずつ計算するので、地点ごとの（分数 ÷ 分数の上限）² の合計を徒歩 20、車 5 までにしています（徒歩は 60 分でも 20 地点、車は 30 分で 5 地点・15 分で 20 地点）。地点は 1 つずつ集計し、到達圏の格子と読んだメッシュの行は地点ごとに解放します。手元の `pnpm dev` から data.queria.io を公開の URL で読んで測った結果（`census,facilities`、2 回目）は次のとおりです。地点は新宿の周りに 1km おきに置きました。
 
 | 条件 | 応答時間 |
 |---|---|
@@ -81,6 +82,12 @@ curl "https://analytics.queria.io/v1/saturation?lng=139.3952&lat=35.6713&industr
 
 範囲を多角形や市区町村で渡すときは `POST /v1/saturation` で呼びます。範囲は `POST /v1/stats` と同じく、`area`（GeoJSON の Polygon・MultiPolygon。到達圏の応答もそのまま渡せます）、`center` と `radius_m` の円、`city_code`（5 桁の市区町村コード）のどれか 1 つで渡します。ほかの値は GET と同じ名前で JSON に入れます。並べるメッシュは 4,000 個（約 250km²）までです。
 
+`industry` に渡せる業種の一覧（コード・名前・中分類か細分類か・全国の店の数）は `GET /v1/industries` で返します。店のある業種だけが入ります。
+
+```bash
+curl "https://analytics.queria.io/v1/industries?key=qa_..."
+```
+
 ```bash
 curl -X POST "https://analytics.queria.io/v1/saturation?key=qa_..." -H "Content-Type: application/json" \
   -d '{"city_code":"13212","industry":"7671","catchment_m":500}'
@@ -105,8 +112,8 @@ curl -X POST "https://analytics.queria.io/v1/saturation?key=qa_..." -H "Content-
 
 ```bash
 pnpm install
-npx wrangler login
-npx wrangler r2 bucket create analytics-data
+pnpm exec cf auth login
+pnpm exec cf r2 buckets create --name analytics-data
 ```
 
 R2 の [API トークン](https://developers.cloudflare.com/r2/api/tokens/)（S3 互換）を作り、環境変数に入れます。
@@ -124,12 +131,12 @@ pnpm mirror
 pnpm self-host
 ```
 
-`https://analytics.<アカウントのサブドメイン>.workers.dev` で API が動きます。設定は [`wrangler.self-host.jsonc`](wrangler.self-host.jsonc) にあります。
+`https://analytics.<アカウントのサブドメイン>.workers.dev` で API が動きます。設定は [`cloudflare.config.ts`](cloudflare.config.ts) の `self-host` にあります。
 
-- `pnpm mirror` は [`fdl mirror`](https://fdl.queria.io/reference/cli#fdl-mirror) で、経路タイル（`queria/routes`）と、250m メッシュのテーブル（`queria/area_profile`）の今のバージョンを `s3://analytics-data/datasets/<データセット>/` にコピーします。data.queria.io への要求は 1 分に 200 回までに間引くので、トークンなしの上限（IP アドレスごとに 1 分 300 回）の中でコピーできます。バケット名を変えるときは `R2_BUCKET` に入れ、`wrangler.self-host.jsonc` の `bucket_name` も合わせます
+- `pnpm mirror` は [`fdl mirror`](https://fdl.queria.io/reference/cli#fdl-mirror) で、経路タイル（`queria/routes`）と、250m メッシュのテーブル（`queria/area_profile`）の今のバージョンを `s3://analytics-data/datasets/<データセット>/` にコピーします。data.queria.io への要求は 1 分に 200 回までに間引くので、トークンなしの上限（IP アドレスごとに 1 分 300 回）の中でコピーできます。バケット名を変えるときは `R2_BUCKET` に入れ、`cloudflare.config.ts` の `self-host` の R2 バケット名も合わせます
 - Queria のデータは更新されます。最新のデータにするのは必要なときだけで構いません。そのときは `pnpm mirror` をもう一度実行します。コピー済みのファイルは飛ばすので、新しいファイルだけをコピーします。`pnpm mirror --prune` で、今のバージョンが使わない古いファイルをバケットから消せます
 - データの更新は自分で行います。その代わり、API の呼び出しに Queria への依存も料金もありません
-- 同じアカウントに routes（`routes-data`）をセルフホスト済みなら、同じバケットを指して `pnpm mirror` を共用できます。`wrangler.self-host.jsonc` の `bucket_name` を `routes-data` に変えます
+- 同じアカウントに routes（`routes-data`）をセルフホスト済みなら、同じバケットを指して `pnpm mirror` を共用できます。`cloudflare.config.ts` の `self-host` の R2 バケット名を `routes-data` に変えます
 - API キーの照合と回数の上限は付けていません。外に公開するときは、Cloudflare の WAF のレート制限などで上限をかけます
 - 入力の座標は Queria に送られません。API の呼び出しで Queria に届く通信はありません
 

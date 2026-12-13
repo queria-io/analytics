@@ -250,6 +250,7 @@ export const makeApp = (
     "/v1/stats": ["GET", "HEAD", "POST"],
     "/v1/threshold": ["GET", "HEAD"],
     "/v1/saturation": ["GET", "HEAD", "POST"],
+    "/v1/industries": ["GET", "HEAD"],
   };
   app.use("/v1/*", async (c, next) => {
     if (!ACCEPTED[c.req.path]?.includes(c.req.method)) return next();
@@ -1344,6 +1345,66 @@ export const makeApp = (
     );
   });
 
+  const industriesRoute = createRoute({
+    method: "get",
+    path: "/v1/industries",
+    summary: "業種の一覧: /v1/saturation の industry に渡せる業種",
+    description:
+      "日本標準産業分類 (平成25年改定) の中分類 (2 桁) と細分類 (4 桁) のうち、店・施設のある業種をコードの順に返す。industry に渡せるのはこの一覧の業種だけ",
+    responses: {
+      200: {
+        content: {
+          "application/json": {
+            schema: z
+              .object({
+                industries: z.array(
+                  z.object({
+                    code: z.string().openapi({ example: "7671" }),
+                    name: z.string().openapi({ example: "喫茶店" }),
+                    level: z
+                      .enum(["middle", "detail"])
+                      .openapi({ description: "middle: 中分類、detail: 細分類" }),
+                    stores: z.number().int().openapi({ description: "全国の店・施設の数" }),
+                  }),
+                ),
+                source: Source,
+              })
+              .openapi("Industries"),
+          },
+        },
+        description: "業種の一覧",
+      },
+      401: error("API キーが無効"),
+      403: error("Origin が登録されていない、またはキーが停止している"),
+      429: error("回数の上限を超えた"),
+      502: error("業種の表を読めない"),
+    },
+  });
+
+  app.openapi(industriesRoute, async (c) => {
+    const table = await loadSaturation(c.env)(waitUntilOf(c)).catch(unavailable);
+    const rows = await table.industries().catch(unavailable);
+    return c.json(
+      {
+        industries: [...rows.values()]
+          .sort((a, b) => a.industry_code.localeCompare(b.industry_code))
+          .map((i) => ({
+            code: i.industry_code,
+            name: i.industry_name,
+            level: i.industry_code.length === 2 ? ("middle" as const) : ("detail" as const),
+            stores: i.facility_count,
+          })),
+        source: {
+          dataset: c.env.STATS_DATASET,
+          version: table.version,
+          attribution: FACILITY_ATTRIBUTION,
+        },
+      },
+      200,
+      { "Cache-Control": "public, max-age=3600" },
+    );
+  });
+
   const SaturationRequest = AreaRequest.extend({
     points: z
       .array(StatsPoint)
@@ -1515,6 +1576,10 @@ export const makeApp = (
     return fail(c, "method_not_allowed", "GET か POST で呼んでください");
   });
   app.all("/v1/threshold", (c) => {
+    c.header("Allow", "GET");
+    return fail(c, "method_not_allowed", "GET で呼んでください");
+  });
+  app.all("/v1/industries", (c) => {
     c.header("Allow", "GET");
     return fail(c, "method_not_allowed", "GET で呼んでください");
   });

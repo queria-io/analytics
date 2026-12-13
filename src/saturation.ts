@@ -42,8 +42,8 @@ export type SaturationTable = {
   demand: (codes: string[], demand: Demand) => Promise<Map<string, number | null>>;
   /** メッシュコードの、業種 (産業分類の中分類 2 桁か細分類 4 桁) のどれかに当たる店 */
   stores: (codes: string[], industries: string[]) => Promise<Store[]>;
-  /** 業種の全国の値。表に無い業種は入らない */
-  industries: (codes: string[]) => Promise<Map<string, Industry>>;
+  /** 業種の全国の値。表に無い業種は入らない。codes を渡さないときは表の全部 */
+  industries: (codes?: string[]) => Promise<Map<string, Industry>>;
 };
 
 export type LoadSaturation = (
@@ -302,7 +302,7 @@ export const fromSaturationDataset = (
         ).flat();
         return new Map(
           rows
-            .filter((r) => codes.includes(String(r.industry_code)))
+            .filter((r) => codes?.includes(String(r.industry_code)) ?? true)
             .map((row): [string, Industry] => [
               String(row.industry_code),
               {
