@@ -4,15 +4,16 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev -c wrangler.dev.jsonc",
-    "self-host": "wrangler deploy -c wrangler.self-host.jsonc",
+    "dev": "cf dev",
+    "self-host": "cf deploy --mode self-host",
     "mirror": "sh scripts/mirror.sh",
-    "deploy": "wrangler deploy",
-    "deploy:stg": "wrangler deploy --env stg",
+    "deploy": "cf deploy",
+    "deploy:stg": "cf deploy --mode stg",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "check": "oxlint && oxfmt --check .",
-    "fix": "oxlint --fix && oxfmt ."
+    "fix": "oxlint --fix && oxfmt .",
+    "build": "cf build"
   },
   "dependencies": {
     "@hono/zod-openapi": "^1.6.3",
@@ -23,13 +24,15 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@cloudflare/vite-plugin": "^2.0.3",
     "@cloudflare/workers-types": "^5.20261014.1",
+    "cf": "1.1.0",
     "oxfmt": "^0.73.0",
     "oxlint": "^1.76.0",
     "tsx": "^4.23.15",
     "typescript": "^5.7.4",
-    "vitest": "^4.1.0",
-    "wrangler": "^4.151.0"
+    "vite": "^8.4.0",
+    "vitest": "^4.1.0"
   },
   "packageManager": "pnpm@10.17.1"
 }
