@@ -5,6 +5,9 @@ import { cellsWithin, rankSaturation, type SaturationTable, saturationAt } from 
 import { makeApp } from "../src/index";
 
 const CENTER = { lng: 139.3952, lat: 35.6713 };
+/** CENTER in the API's field names */
+const AT = { latitude: CENTER.lat, longitude: CENTER.lng };
+const api = (p: { lng: number; lat: number }) => ({ latitude: p.lat, longitude: p.lng });
 const cell = meshCell(250);
 /** 中心から東へ i 個、北へ j 個ずれた 250m メッシュの中心 */
 const at = (i: number, j: number) => ({
@@ -101,7 +104,7 @@ describe("saturationAt", () => {
       stores,
     );
     const [east] = saturationAt([at(4, 0)], options, demand, stores);
-    const { rank: _r, mesh_code: _m, lng: _x, lat: _y, ...value } = ranked[0];
+    const { rank: _r, mesh_code: _m, latitude: _y, longitude: _x, ...value } = ranked[0];
 
     expect(east).toEqual({ rank: 1, ...value });
   });
@@ -177,14 +180,14 @@ const get = (query: string) => app.request(`/v1/saturation?${query}`, {}, env);
 
 describe("GET /v1/saturation", () => {
   it("returns the ranked meshes with the national value", async () => {
-    const res = await get(`lng=${CENTER.lng}&lat=${CENTER.lat}&industry=58`);
+    const res = await get(`latitude=${CENTER.lat}&longitude=${CENTER.lng}&industry=58`);
     const body = (await res.json()) as Record<string, unknown>;
 
     expect(res.status).toBe(200);
     expect(body).toMatchObject({
       industries: [{ code: "58", name: "飲食料品小売業" }],
       demand: "population",
-      radius_m: 2000,
+      radius: 2000,
       catchment_m: 1000,
       national: { demand: 120_000, stores: 300, per_store: 400 },
       total: 1,
@@ -196,7 +199,7 @@ describe("GET /v1/saturation", () => {
   });
 
   it("counts the stores of several industries as one set of competitors", async () => {
-    const res = await get(`lng=${CENTER.lng}&lat=${CENTER.lat}&industry=58,7671`);
+    const res = await get(`latitude=${CENTER.lat}&longitude=${CENTER.lng}&industry=58,7671`);
 
     expect(await res.json()).toMatchObject({
       industries: [
@@ -209,7 +212,7 @@ describe("GET /v1/saturation", () => {
   });
 
   it("rejects repeated or nested industries", async () => {
-    const q = `lng=${CENTER.lng}&lat=${CENTER.lat}&industry=`;
+    const q = `latitude=${CENTER.lat}&longitude=${CENTER.lng}&industry=`;
     expect((await get(`${q}58,58`)).status).toBe(400);
     expect((await get(`${q}58,5811`)).status).toBe(400);
     expect(
@@ -219,18 +222,26 @@ describe("GET /v1/saturation", () => {
   });
 
   it("rejects unknown industries and too wide areas", async () => {
-    expect((await get(`lng=${CENTER.lng}&lat=${CENTER.lat}&industry=99`)).status).toBe(404);
-    expect((await get(`lng=${CENTER.lng}&lat=${CENTER.lat}&industry=5`)).status).toBe(400);
-    expect((await get(`lng=${CENTER.lng}&lat=${CENTER.lat}&industry=767`)).status).toBe(400);
-    expect((await get(`lng=${CENTER.lng}&lat=${CENTER.lat}&industry=7699`)).status).toBe(404);
+    expect((await get(`latitude=${CENTER.lat}&longitude=${CENTER.lng}&industry=99`)).status).toBe(
+      404,
+    );
+    expect((await get(`latitude=${CENTER.lat}&longitude=${CENTER.lng}&industry=5`)).status).toBe(
+      400,
+    );
+    expect((await get(`latitude=${CENTER.lat}&longitude=${CENTER.lng}&industry=767`)).status).toBe(
+      400,
+    );
+    expect((await get(`latitude=${CENTER.lat}&longitude=${CENTER.lng}&industry=7699`)).status).toBe(
+      404,
+    );
     expect(
-      (await get(`lng=${CENTER.lng}&lat=${CENTER.lat}&industry=58&radius_m=6000`)).status,
+      (await get(`latitude=${CENTER.lat}&longitude=${CENTER.lng}&industry=58&radius=6000`)).status,
     ).toBe(400);
   });
 
-  it("reads the stores in the meshes just outside radius_m + catchment_m", async () => {
+  it("reads the stores in the meshes just outside radius + catchment_m", async () => {
     // (1, 1) のメッシュの北東の隅の店は、隣の (2, 2) のメッシュにある。(2, 2) の中心は地点から 727m で、
-    // radius_m + catchment_m (650m) より外でも、店は (1, 1) の中心から 182m なので数える
+    // radius + catchment_m (650m) より外でも、店は (1, 1) の中心から 182m なので数える
     const corner = {
       lng: (Math.floor(CENTER.lng / cell.lng) + 2) * cell.lng + 1e-7,
       lat: (Math.floor(CENTER.lat / cell.lat) + 2) * cell.lat + 1e-7,
@@ -252,7 +263,7 @@ describe("GET /v1/saturation", () => {
     );
     const { lng, lat } = at(0, 0);
     const res = await edge.request(
-      `/v1/saturation?lng=${lng}&lat=${lat}&industry=58&radius_m=400&catchment_m=250&min_demand=0`,
+      `/v1/saturation?latitude=${lat}&longitude=${lng}&industry=58&radius=400&catchment_m=250&min_demand=0`,
       {},
       env,
     );
@@ -276,9 +287,9 @@ describe("GET /v1/saturation", () => {
 
   it("rejects bbox with a center, a missing range and a reversed bbox", async () => {
     const bbox = `${CENTER.lng - 0.01},${CENTER.lat - 0.01},${CENTER.lng + 0.01},${CENTER.lat + 0.01}`;
-    expect((await get(`bbox=${bbox}&lng=${CENTER.lng}&lat=${CENTER.lat}&industry=58`)).status).toBe(
-      400,
-    );
+    expect(
+      (await get(`bbox=${bbox}&latitude=${CENTER.lat}&longitude=${CENTER.lng}&industry=58`)).status,
+    ).toBe(400);
     expect((await get("industry=58")).status).toBe(400);
     expect((await get(`bbox=139.4,35.7,139.3,35.6&industry=58`)).status).toBe(400);
     expect((await get(`bbox=139,35,140,36&industry=58`)).status).toBe(400);
@@ -325,8 +336,8 @@ describe("POST /v1/saturation", () => {
   const ranked = { meshes: [{ mesh_code: codeAt(0, 0), demand: 1200, stores: 1 }], total: 1 };
 
   it("takes a circle like GET", async () => {
-    const res = await post({ center: CENTER, radius_m: 2000, industry: "58" });
-    expect(await res.json()).toMatchObject({ center: CENTER, radius_m: 2000, ...ranked });
+    const res = await post({ center: AT, radius: 2000, industry: "58" });
+    expect(await res.json()).toMatchObject({ center: AT, radius: 2000, ...ranked });
   });
 
   it("takes a polygon such as an isochrone", async () => {
@@ -344,18 +355,18 @@ describe("POST /v1/saturation", () => {
   it("takes exactly one area", async () => {
     expect((await post({ industry: "58" })).status).toBe(400);
     expect(
-      (await post({ city_code: "13212", center: CENTER, radius_m: 500, industry: "58" })).status,
+      (await post({ city_code: "13212", center: AT, radius: 500, industry: "58" })).status,
     ).toBe(400);
     // 10km の円は 250m メッシュが 4,000 個を超える
-    expect((await post({ center: CENTER, radius_m: 10_000, industry: "58" })).status).toBe(400);
+    expect((await post({ center: AT, radius: 10_000, industry: "58" })).status).toBe(400);
   });
 
   it("evaluates each point in the order given", async () => {
     const far = { lng: CENTER.lng + 0.1, lat: CENTER.lat };
     const res = await post({
       points: [
-        { id: "far", ...far },
-        { id: "center", ...CENTER },
+        { id: "far", ...api(far) },
+        { id: "center", ...AT },
       ],
       industry: "58",
       min_demand: 500,
@@ -378,15 +389,13 @@ describe("POST /v1/saturation", () => {
   });
 
   it("takes points alone and within the meshes it may read", async () => {
-    const points = [CENTER];
-    expect((await post({ points, center: CENTER, radius_m: 500, industry: "58" })).status).toBe(
-      400,
-    );
+    const points = [AT];
+    expect((await post({ points, center: AT, radius: 500, industry: "58" })).status).toBe(400);
     expect((await post({ points, city_code: "13212", industry: "58" })).status).toBe(400);
     // 100 points about 5km apart: their 3km catchments cover more than 8,000 meshes
     const spread = Array.from({ length: 100 }, (_, i) => ({
-      lng: CENTER.lng + (i % 10) * 0.05,
-      lat: CENTER.lat + Math.floor(i / 10) * 0.05,
+      latitude: CENTER.lat + Math.floor(i / 10) * 0.05,
+      longitude: CENTER.lng + (i % 10) * 0.05,
     }));
     expect((await post({ points: spread, industry: "58", catchment_m: 3000 })).status).toBe(400);
   });

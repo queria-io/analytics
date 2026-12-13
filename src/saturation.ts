@@ -86,8 +86,8 @@ export const cellsWithin = (center: { lng: number; lat: number }, radius: number
 export type SaturationMesh = {
   rank: number;
   mesh_code: string;
-  lng: number;
-  lat: number;
+  latitude: number;
+  longitude: number;
   demand: number;
   stores: number;
   per_store: number | null;
@@ -201,8 +201,8 @@ export const rankSaturation = (
       return {
         rank: 0,
         mesh_code: meshCode(c, 250),
-        lng: round(at.lng, 6),
-        lat: round(at.lat, 6),
+        latitude: round(at.lat, 6),
+        longitude: round(at.lng, 6),
         ...measure(at),
       };
     })

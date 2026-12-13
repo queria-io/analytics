@@ -1,6 +1,7 @@
 // 経路タイルの置き場。Queria の routes データセット (FDL のリポジトリ) の refs/heads/main が指すバージョンの
 // tilesets.tilesets (アーカイブごとに name とアセットの sha256) を読み、PMTiles をアセットから HTTP の Range で読む。
 // 経路タイルを作り直して main が進めば、デプロイなしで読む先が切り替わる
+import { Unavailable } from "@queria-io/api-kit";
 import {
   type HttpOptions,
   httpStore,
@@ -18,8 +19,8 @@ import type { Source } from "pmtiles";
 
 export const TILES_TABLE = "tilesets.tilesets";
 
-/** 経路タイルを読めなかった (502 internal で返す) */
-export class Unavailable extends Error {}
+// 読めなかったときは api-kit の Unavailable を投げる (応答は 500 の internal)
+export { Unavailable };
 
 /** 応答に載せるバージョン (データセット名-日付-ID の頭 8 桁) */
 export const versionName = (v: Version, name = "routes"): string =>
