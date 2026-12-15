@@ -62,6 +62,19 @@ const square = (d: number): [number, number][] => [
 ];
 
 describe("GET /v1/stats", () => {
+  it("rejects an unknown query parameter", async () => {
+    const res = await app.request(
+      `/v1/stats?latitude=${ORIGIN.lat}&longitude=${ORIGIN.lng}&radius=1000&limt=5`,
+      {},
+      env,
+    );
+    expect(res.status).toBe(400);
+    expect((await json(res)).error).toEqual({
+      code: "invalid_request",
+      message: "Unknown parameter: limt",
+    });
+  });
+
   it("apportions the census of the meshes a circle covers", async () => {
     const res = await app.request(
       `/v1/stats?latitude=${ORIGIN.lat}&longitude=${ORIGIN.lng}&radius=1000`,
@@ -94,6 +107,26 @@ describe("GET /v1/stats", () => {
 });
 
 describe("POST /v1/stats", () => {
+  it("rejects an unknown JSON key", async () => {
+    const res = await post({ center: AT, radius: 1000, stat: ["census"] });
+    expect(res.status).toBe(400);
+    expect((await json(res)).error).toEqual({
+      code: "invalid_request",
+      message: "Unknown parameter: stat",
+    });
+  });
+
+  it("rejects an unknown key in a GeoJSON geometry", async () => {
+    const res = await post({
+      area: { type: "Polygon", coordinates: [square(0.01)], typo: true },
+    });
+    expect(res.status).toBe(400);
+    expect((await json(res)).error).toEqual({
+      code: "invalid_request",
+      message: "Unknown parameter: typo",
+    });
+  });
+
   it("takes a GeoJSON polygon in either orientation, in a Feature", async () => {
     const polygon = { type: "Polygon", coordinates: [square(0.01)] };
     const [a, b] = await Promise.all([
@@ -101,7 +134,8 @@ describe("POST /v1/stats", () => {
       post({
         area: {
           type: "Feature",
-          properties: {},
+          properties: { name: "square" },
+          source: { dataset: "queria/routes", version: "test", attribution: "test" },
           geometry: { ...polygon, coordinates: [square(0.01).toReversed()] },
         },
         stats: ["census", "meshes"],

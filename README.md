@@ -13,6 +13,8 @@ Queria の分析の API（`analytics.queria.io`）。利用者が決めた範囲
 
 API キーは [queria.io](https://queria.io/settings/developer-keys) で発行し、`Authorization: Bearer` で渡します（`key` のクエリで渡せるのは、Origin を登録したブラウザ用のキーだけです）。地点は `latitude`・`longitude`、円の半径は `radius`（m）で渡します。仕様は `/openapi.json`、画面は `/docs` で見られます。
 
+未定義のクエリパラメータや JSON のキー（入れ子も含む）を渡すと、400（`invalid_request`）を返します。
+
 ### 範囲の中の値（/v1/stats）
 
 人口と世帯は Queria の `area_profile` データセットの `profile.indicators_by_mesh_250m`（250m メッシュごとに 1 行）を、範囲が重なる面積の割合で按分して合計します。メッシュの中では人が一様に住んでいると仮定しています。`stats` はカンマ区切りで複数指定でき、付けても 1 回として扱います。

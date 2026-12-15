@@ -378,7 +378,7 @@ export const makeApp = (
       content: { "application/geo+json": { schema: AreaFeature } },
       description: "範囲と、その中の値",
     },
-    400: error("問い合わせの誤り"),
+    400: error("問い合わせの誤り (unknown parameters を含む)"),
     401: error("API キーが無いか無効"),
     403: error("Origin が登録されていない、またはキーが停止している"),
     404: error("市区町村が見つからない"),
@@ -495,7 +495,15 @@ export const makeApp = (
   /** 範囲。POST /v1/stats と POST /v1/saturation で同じ形で受ける */
   const AreaRequest = z.object({
     area: z
-      .union([Geometry, z.object({ type: z.literal("Feature"), geometry: Geometry })])
+      .union([
+        Geometry,
+        z.object({
+          type: z.literal("Feature"),
+          geometry: Geometry,
+          properties: z.record(z.string(), z.unknown()).nullish(),
+          source: Source.optional(),
+        }),
+      ])
       .optional()
       .openapi({
         description:
@@ -859,7 +867,7 @@ export const makeApp = (
         content: { "application/geo+json": { schema: Threshold } },
         description: "目標に届く範囲",
       },
-      400: error("問い合わせの誤り"),
+      400: error("問い合わせの誤り (unknown parameters を含む)"),
       401: error("API キーが無いか無効"),
       403: error("Origin が登録されていない、またはキーが停止している"),
       429: error("回数の上限を超えた"),
@@ -1094,7 +1102,7 @@ export const makeApp = (
       content: { "application/json": { schema: Saturation } },
       description: "並べたメッシュ",
     },
-    400: error("問い合わせの誤り"),
+    400: error("問い合わせの誤り (unknown parameters を含む)"),
     401: error("API キーが無いか無効"),
     403: error("Origin が登録されていない、またはキーが停止している"),
     404: error("業種か市区町村が見つからない"),
@@ -1304,6 +1312,7 @@ export const makeApp = (
         },
         description: "業種の一覧",
       },
+      400: error("未定義のパラメータ (unknown parameters)"),
       401: error("API キーが無いか無効"),
       403: error("Origin が登録されていない、またはキーが停止している"),
       429: error("回数の上限を超えた"),
