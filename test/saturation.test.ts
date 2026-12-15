@@ -1,7 +1,8 @@
 import { meshCell, meshCode } from "@queria-io/routes";
 import { describe, expect, it } from "vitest";
 
-import { cellsWithin, rankSaturation, type SaturationTable, saturationAt } from "../src/saturation";
+import { cellsWithin, rankSaturation, saturationAt } from "../src/saturation";
+import { saturationTable } from "./fixture";
 import { makeApp } from "../src/index";
 
 const CENTER = { lng: 139.3952, lat: 35.6713 };
@@ -138,36 +139,7 @@ describe("saturationAt", () => {
   });
 });
 
-const table: SaturationTable = {
-  version: "area_profile-20261202-abcdef12",
-  demand: async (codes) => new Map(codes.includes(codeAt(0, 0)) ? [[codeAt(0, 0), 1200]] : []),
-  // 58 の店が中心に 1 件、7671 の店が中心に 1 件
-  stores: async (_codes, industries) =>
-    ["58", "7671"]
-      .filter((code) => industries.includes(code))
-      .map(() => ({ mesh_code: codeAt(0, 0), longitude: CENTER.lng, latitude: CENTER.lat })),
-  industries: async (codes) =>
-    new Map(
-      [
-        ["58", "飲食料品小売業", 300],
-        ["7671", "喫茶店", 100],
-      ]
-        .filter(([code]) => codes?.includes(String(code)) ?? true)
-        .map(([code, name, count]) => [
-          String(code),
-          {
-            industry_code: String(code),
-            industry_name: String(name),
-            facility_count: Number(count),
-            population: 120_000,
-            population_under_15: 15_000,
-            population_15_64: 70_000,
-            population_65_over: 35_000,
-            households: 55_000,
-          },
-        ]),
-    ),
-};
+const table = saturationTable(CENTER);
 const app = makeApp(
   async () => {
     throw new Error("unused");

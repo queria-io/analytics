@@ -461,11 +461,13 @@ export const makeApp = (
     })
     .transform(([x, y]): [number, number] => [x, y]);
   const Ring = z.array(Position).min(4);
+  const bbox = z.union([z.array(z.number()).length(4), z.array(z.number()).length(6)]).optional();
   const Geometry = z.discriminatedUnion("type", [
-    z.object({ type: z.literal("Polygon"), coordinates: z.array(Ring).min(1) }),
+    z.object({ type: z.literal("Polygon"), coordinates: z.array(Ring).min(1), bbox }),
     z.object({
       type: z.literal("MultiPolygon"),
       coordinates: z.array(z.array(Ring).min(1)).min(1),
+      bbox,
     }),
   ]);
 
@@ -492,23 +494,32 @@ export const makeApp = (
         "到達圏の条件。中身は routes.queria.io の GET /v1/isochrone の同じ名前の引数と同じ",
     });
 
+  const metadata = {
+    bbox,
+    source: Source.optional(),
+    routing_source: Source.optional(),
+  };
+  const AreaInputFeature = z.object({
+    type: z.literal("Feature"),
+    id: z.union([z.string(), z.number()]).optional(),
+    geometry: Geometry,
+    properties: z.record(z.string(), z.unknown()).nullish(),
+    ...metadata,
+  });
+  const AreaCollection = z.object({
+    type: z.literal("FeatureCollection"),
+    features: z.array(AreaInputFeature).min(1),
+    radius: Radius.optional(),
+    isochrone: IsochroneArea.optional(),
+    ...metadata,
+  });
+
   /** 範囲。POST /v1/stats と POST /v1/saturation で同じ形で受ける */
   const AreaRequest = z.object({
-    area: z
-      .union([
-        Geometry,
-        z.object({
-          type: z.literal("Feature"),
-          geometry: Geometry,
-          properties: z.record(z.string(), z.unknown()).nullish(),
-          source: Source.optional(),
-        }),
-      ])
-      .optional()
-      .openapi({
-        description:
-          "GeoJSON の Polygon か MultiPolygon (Feature に包んでもよい。到達圏の応答もそのまま渡せる)。各多角形の最初の環を外周、残りを穴とする。環の向きは問わない。辺が交わる多角形、重なる多角形、外周の外の穴は受けない",
-      }),
+    area: z.union([Geometry, AreaInputFeature, AreaCollection]).optional().openapi({
+      description:
+        "GeoJSON の Polygon か MultiPolygon、それらの Feature または FeatureCollection。到達圏や threshold の応答もそのまま渡せる。各多角形の最初の環を外周、残りを穴とする。環の向きは問わない。辺が交わる多角形、重なる多角形、外周の外の穴は受けない",
+    }),
     center: z
       .object({ latitude: Lat, longitude: Lng })
       .optional()

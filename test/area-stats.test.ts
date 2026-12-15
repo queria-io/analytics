@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { memoryNetwork, twoWay } from "./fixture";
+import { memoryNetwork, saturationTable, twoWay } from "./fixture";
 import { type Load, type LoadStats, makeApp } from "../src/index";
 
 /** 東西に 100m おきの 40 個の節点を結ぶ道。徒歩で 1 区間 75 秒 (分速 80m) */
@@ -31,7 +31,7 @@ const loadStats: LoadStats = async () => ({
   },
   points: async () => [],
 });
-const app = makeApp(load, loadStats);
+const app = makeApp(load, loadStats, () => async () => saturationTable(ORIGIN));
 const env = { DATASET: "queria/routes", STATS_DATASET: "queria/area_profile" };
 
 type Body = {
@@ -49,6 +49,17 @@ const post = async (body: unknown) =>
   app.request(
     "/v1/stats",
     { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } },
+    env,
+  );
+
+const postSaturation = (area: unknown) =>
+  app.request(
+    "/v1/saturation",
+    {
+      method: "POST",
+      body: JSON.stringify({ area, industry: "58" }),
+      headers: { "Content-Type": "application/json" },
+    },
     env,
   );
 
@@ -145,6 +156,49 @@ describe("POST /v1/stats", () => {
     expect(a.properties.stats.census.population).toBeGreaterThan(0);
     expect(a.properties.stats.census).toEqual(b.properties.stats.census);
     expect(a.properties.stats.meshes?.length).toBe(a.properties.stats.census.meshes);
+  });
+
+  it.each(["district", 0])("accepts Feature id %s and 2D or 3D bounding boxes", async (id) => {
+    const [west, south] = square(0.01)[0];
+    const [east, north] = square(0.01)[2];
+    const bbox = [west, south, east, north];
+    const polygon = { type: "Polygon", coordinates: [square(0.01)], bbox };
+    const feature = { type: "Feature", id, bbox, geometry: polygon, properties: null };
+    expect((await post({ area: feature })).status).toBe(200);
+    const ring = square(0.01).map(([x, y]) => [x, y, 10]);
+    const multi = {
+      type: "MultiPolygon",
+      coordinates: [[ring]],
+      bbox: [west, south, 10, east, north, 10],
+    };
+    expect((await post({ area: multi })).status).toBe(200);
+    const collection = { type: "FeatureCollection", features: [feature], bbox };
+    expect((await post({ area: collection })).status).toBe(200);
+    expect((await post({ area: { ...collection, features: [feature, feature] } })).status).toBe(
+      400,
+    );
+  });
+
+  it("accepts the stats Feature and a collection with polygon geometries as area", async () => {
+    const one = await post({ center: AT, radius: 500 });
+    const many = await post({ points: [AT], radius: 500, geometry: true });
+    const byRoad = await post({ points: [AT], isochrone: { minutes: 5 }, geometry: true });
+    for (const res of [one, many, byRoad]) {
+      expect(res.status).toBe(200);
+      const area = await res.json();
+      expect((await post({ area })).status).toBe(200);
+      expect((await postSaturation(area)).status).toBe(200);
+    }
+  });
+
+  it("rejects invalid GeoJSON metadata and unknown Feature members", async () => {
+    const geometry = { type: "Polygon", coordinates: [square(0.01)] };
+    const feature = { type: "Feature", geometry };
+    for (const extra of [{ id: true }, { bbox: [1, 2] }, { routing_sorce: {} }]) {
+      const res = await post({ area: { ...feature, ...extra } });
+      expect(res.status).toBe(400);
+      expect((await json(res)).error.code).toBe("invalid_request");
+    }
   });
 
   it("leaves out a hole", async () => {
@@ -295,6 +349,20 @@ describe("GET /v1/threshold", () => {
     const far = await get("value=100000000");
     expect(far.properties).toMatchObject({ reached: false, minutes: 60 });
   });
+
+  it.each(["walk", "car"])(
+    "accepts the entire %s threshold Feature in stats and saturation",
+    async (mode) => {
+      const area = await get(`mode=${mode}&value=100`);
+      expect(area.routing_source).toMatchObject({ dataset: "queria/routes" });
+
+      const stats = await post({ area });
+      const saturation = await postSaturation(area);
+      expect(stats.status).toBe(200);
+      expect((await json(stats)).properties.stats.census).toEqual(area.properties.stats.census);
+      expect(saturation.status).toBe(200);
+    },
+  );
 
   it("refuses an unknown target", async () => {
     const res = await app.request(

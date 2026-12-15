@@ -47,14 +47,19 @@ export const circle = (lng: number, lat: number, radiusM: number): MultiPolygon 
   return { type: "MultiPolygon", coordinates: [[orient(ring, true)]] };
 };
 
-/** GeoJSON の Polygon か MultiPolygon (Feature に包んでもよい) */
-export type AreaInput =
+type Geometry =
   | { type: "Polygon"; coordinates: Ring[] }
-  | { type: "MultiPolygon"; coordinates: Ring[][] }
-  | { type: "Feature"; geometry: AreaInput };
+  | { type: "MultiPolygon"; coordinates: Ring[][] };
+type Feature = { type: "Feature"; geometry: Geometry };
+export type AreaInput = Geometry | Feature | { type: "FeatureCollection"; features: Feature[] };
 
 /** 渡された多角形を MultiPolygon にする。各多角形の最初の環を外周、残りを穴とする */
 export const toMultiPolygon = (input: AreaInput): MultiPolygon => {
+  if (input.type === "FeatureCollection")
+    return {
+      type: "MultiPolygon",
+      coordinates: input.features.flatMap(({ geometry }) => toMultiPolygon(geometry).coordinates),
+    };
   if (input.type === "Feature") return toMultiPolygon(input.geometry);
   const polygons = input.type === "Polygon" ? [input.coordinates] : input.coordinates;
   return {
