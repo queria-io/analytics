@@ -11,7 +11,7 @@ import {
 } from "@queria-io/fdl";
 import { type Cell, meshCell, meshCode, type MultiPolygon } from "@queria-io/routes";
 
-import { Unavailable, versionName, type DataOptions, datasetStore } from "./source";
+import { type DataOrigin, datasetStore, Unavailable, versionName } from "@queria-io/api-kit";
 import { FACILITY_TABLE, insideOf, MESH_TABLE, readRows } from "./stats";
 
 export const INDUSTRY_TABLE = "profile.indicators_by_industry";
@@ -248,11 +248,8 @@ export const saturationAt = (
 const num = (v: unknown) => (v == null ? null : Number(v));
 
 /** Queria のデータセットの refs/heads/main が指すバージョンの、/v1/saturation が読む 3 つの表 */
-export const fromSaturationDataset = (
-  dataset: string,
-  options: DataOptions = {},
-): LoadSaturation => {
-  const store = datasetStore(dataset, options);
+export const fromSaturationDataset = (dataset: string, origin: DataOrigin = {}): LoadSaturation => {
+  const store = datasetStore(dataset, origin);
   const main = openRef(store, "refs/heads/main");
   return async (waitUntil) => {
     const v: Version = await main.current();
@@ -263,7 +260,7 @@ export const fromSaturationDataset = (
       return found;
     };
     return {
-      version: versionName(v, dataset.split("/").at(-1)!),
+      version: versionName(dataset.split("/").at(-1)!, v),
       demand: async (codes, demand) => {
         const column = `census_${demand}`;
         const rows = await readRows<{ mesh_code: string } & Record<string, unknown>>(

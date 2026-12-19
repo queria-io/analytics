@@ -7,6 +7,7 @@ import {
   type ApiBindings,
   apiApp,
   type DataEnv,
+  dataOriginOf,
   ErrorSchema,
   reject,
   SourceSchema,
@@ -43,7 +44,7 @@ import {
   rankSaturation,
   saturationAt,
 } from "./saturation";
-import { dataOptionsOf, fromDataset, type Loaded } from "./source";
+import { fromDataset, type Loaded } from "./source";
 import {
   CENSUS_COLUMNS,
   censusOf,
@@ -142,7 +143,7 @@ const openedSaturation = new Map<string, LoadSaturation>();
 const saturationFromQueria = (env: Env): LoadSaturation => {
   const { STATS_DATASET } = env;
   const open =
-    openedSaturation.get(STATS_DATASET) ?? fromSaturationDataset(STATS_DATASET, dataOptionsOf(env));
+    openedSaturation.get(STATS_DATASET) ?? fromSaturationDataset(STATS_DATASET, dataOriginOf(env));
   openedSaturation.set(STATS_DATASET, open);
   return open;
 };
@@ -170,7 +171,7 @@ export const SATURATION_LIMITS = {
 const openedStats = new Map<string, ReturnType<typeof fromMeshDataset>>();
 const statsFromQueria: LoadStats = (env, waitUntil) => {
   const { STATS_DATASET } = env;
-  const open = openedStats.get(STATS_DATASET) ?? fromMeshDataset(STATS_DATASET, dataOptionsOf(env));
+  const open = openedStats.get(STATS_DATASET) ?? fromMeshDataset(STATS_DATASET, dataOriginOf(env));
   openedStats.set(STATS_DATASET, open);
   return open(waitUntil);
 };
@@ -179,12 +180,7 @@ const statsFromQueria: LoadStats = (env, waitUntil) => {
 const opened = new Map<string, ReturnType<typeof fromDataset>>();
 const fromQueria: Load = (env, waitUntil) => {
   const { DATASET } = env;
-  const open =
-    opened.get(DATASET) ??
-    fromDataset(DATASET, {
-      ...dataOptionsOf(env),
-      cache: caches.default,
-    });
+  const open = opened.get(DATASET) ?? fromDataset(DATASET, dataOriginOf(env), caches.default);
   opened.set(DATASET, open);
   return open(waitUntil);
 };

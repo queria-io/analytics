@@ -18,7 +18,7 @@ import {
 } from "@queria-io/fdl";
 import type { MeshShare, MultiPolygon } from "@queria-io/routes";
 
-import { Unavailable, versionName, type DataOptions, datasetStore } from "./source";
+import { type DataOrigin, datasetStore, Unavailable, versionName } from "@queria-io/api-kit";
 
 export const MESH_TABLE = "profile.indicators_by_mesh_250m";
 export const FACILITY_TABLE = "profile.facilities";
@@ -337,8 +337,8 @@ export const readRows = async <T extends { mesh_code: string }>(
 };
 
 /** Queria のデータセットの refs/heads/main が指すバージョンの profile.indicators_by_mesh_250m と profile.facilities を読む */
-export const fromMeshDataset = (dataset: string, options: DataOptions = {}): LoadMeshes => {
-  const store = datasetStore(dataset, options);
+export const fromMeshDataset = (dataset: string, origin: DataOrigin = {}): LoadMeshes => {
+  const store = datasetStore(dataset, origin);
   const main = openRef(store, "refs/heads/main");
   return async (waitUntil) => {
     const v: Version = await main.current();
@@ -350,7 +350,7 @@ export const fromMeshDataset = (dataset: string, options: DataOptions = {}): Loa
     const meshColumns = ["mesh_code", ...CENSUS_COLUMNS, ...FACILITY_COLUMNS];
     const pointColumns = ["mesh_code", "longitude", "latitude", "category"];
     return {
-      version: versionName(v, dataset.split("/").at(-1)!),
+      version: versionName(dataset.split("/").at(-1)!, v),
       rows: async (codes, withPercentile = false) =>
         codes.length
           ? readRows<MeshRow>(
