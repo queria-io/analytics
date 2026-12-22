@@ -42,6 +42,8 @@ import {
   pointCodes,
   rankSaturation,
   saturationAt,
+  type SaturationTable,
+  storesIn,
 } from "./saturation";
 import { fromDataset, type Loaded } from "./source";
 import {
@@ -225,6 +227,17 @@ export const makeApp = (
           description:
             "範囲の中の閉店を除いた店舗・施設の件数 (Queria の poi)。範囲に丸ごと入る 250m メッシュはメッシュの件数を足し、端のメッシュは施設の位置が範囲に入るかで数える。facility_count は全体、ほかは飲食・食料品・買い物・医療・教育",
         }),
+      stores: z
+        .object({
+          industry: z.array(z.string()),
+          count: z.number().int(),
+          source: z.lazy(() => Source),
+        })
+        .optional()
+        .openapi({
+          description:
+            "industry を渡したとき。範囲の中に位置がある、その業種の閉店を除いた店の数 (複数の業種は合計)",
+        }),
       meshes: z
         .array(
           z.object({
@@ -269,6 +282,22 @@ export const makeApp = (
     throw new Unavailable("cannot read the 250m mesh table", { cause: e });
   };
 
+  /** 店を数える業種と、店を読む表 */
+  type StoreQuery = { table: SaturationTable; industry: string[] };
+
+  /** 業種の店を読む表。店が全国に 1 件も無い業種は 404 にする */
+  const storeQuery = async (
+    c: Context<{ Bindings: Env }>,
+    industry: string[] | undefined,
+  ): Promise<StoreQuery | undefined> => {
+    if (!industry) return undefined;
+    const table = await loadSaturation(c.env)(waitUntilOf(c)).catch(unavailable);
+    const found = await table.industries(industry).catch(unavailable);
+    const missing = industry.filter((code) => !found.has(code));
+    if (missing.length) reject("not_found", `industry: ${missing.join(",")} の店はありません`);
+    return { table, industry };
+  };
+
   /**
    * 範囲が重なる 250m メッシュの値を按分して合計する (施設は端のメッシュの点を数える)。指定された stats だけを返す。
    * rowsOf は限界値商圏で読んだ行を使い回すときに渡す
@@ -279,18 +308,23 @@ export const makeApp = (
     area: MultiPolygon,
     asked: Stat[],
     rowsOf: (codes: string[], withPercentile: boolean) => Promise<MeshRow[]> = table.rows,
+    stores?: StoreQuery,
   ) => {
     const shares = meshShares(area, 250);
-    const [rows, points] = await Promise.all([
+    const [rows, points, shops] = await Promise.all([
       rowsOf(
         shares.map((s) => s.code),
         asked.includes("meshes"),
       ),
       asked.includes("facilities") ? table.points(edgeMeshes(shares)) : [],
+      stores?.table.stores(
+        shares.map((s) => s.code),
+        stores.industry,
+      ),
     ]).catch(unavailable);
-    const source = (attribution: string[]) => ({
+    const source = (attribution: string[], version = table.version) => ({
       dataset: env.STATS_DATASET,
-      version: table.version,
+      version,
       attribution: attributionOf(attribution),
     });
     return {
@@ -303,18 +337,26 @@ export const makeApp = (
           source: source(FACILITY_ATTRIBUTION),
         },
       }),
+      ...(stores &&
+        shops && {
+          stores: {
+            industry: stores.industry,
+            count: storesIn(shops, area),
+            source: source(FACILITY_ATTRIBUTION, stores.table.version),
+          },
+        }),
       ...(asked.includes("meshes") && { meshes: meshValuesOf(shares, rows) }),
     };
   };
 
   /** stats の出典をまとめたもの (応答の最上位の source) */
-  const statsSource = (env: Env, table: MeshTable, asked: Stat[]) => ({
+  const statsSource = (env: Env, table: MeshTable, asked: Stat[], stores?: StoreQuery) => ({
     dataset: env.STATS_DATASET,
     version: table.version,
     attribution: attributionOf([
       ...(asked.some((a) => a !== "facilities") ? CENSUS_ATTRIBUTION : []),
       // meshes もメッシュごとの施設の件数を返すので、施設の出典を入れる
-      ...(asked.some((a) => a !== "census") ? FACILITY_ATTRIBUTION : []),
+      ...(stores || asked.some((a) => a !== "census") ? FACILITY_ATTRIBUTION : []),
     ]),
   });
 
@@ -398,15 +440,19 @@ export const makeApp = (
     asked: Stat[],
     properties: { center?: { latitude: number; longitude: number }; radius?: number },
     cacheControl: string,
+    industry?: string[],
   ) => {
-    const table = await loadStats(c.env, waitUntilOf(c)).catch(unavailable);
-    const found = await statsIn(c.env, table, area, asked);
+    const [table, stores] = await Promise.all([
+      loadStats(c.env, waitUntilOf(c)).catch(unavailable),
+      storeQuery(c, industry),
+    ]);
+    const found = await statsIn(c.env, table, area, asked, table.rows, stores);
     return c.json(
       {
         type: "Feature" as const,
         geometry: area,
         properties: { ...properties, stats: found },
-        source: statsSource(c.env, table, asked),
+        source: statsSource(c.env, table, asked, stores),
       },
       200,
       { "Content-Type": "application/geo+json", "Cache-Control": cacheControl },
@@ -531,6 +577,28 @@ export const makeApp = (
       }),
   });
 
+  const Industry = z
+    .string()
+    .regex(
+      /^(\d{2}|\d{4})(,(\d{2}|\d{4}))*$/,
+      "日本標準産業分類の中分類 (2 桁) か細分類 (4 桁) をカンマ区切りで指定してください",
+    )
+    .transform((v) => v.split(","))
+    .refine((codes) => codes.length <= SATURATION_LIMITS.industries, {
+      message: `業種は ${SATURATION_LIMITS.industries} 個までにしてください`,
+    })
+    .refine((codes) => new Set(codes).size === codes.length, {
+      message: "同じ業種を 2 回指定しないでください",
+    })
+    .refine((codes) => !codes.some((c) => c.length === 4 && codes.includes(c.slice(0, 2))), {
+      message: "中分類とその中の細分類を一緒に指定しないでください (店を 2 回数えるため)",
+    })
+    .openapi({
+      type: "string",
+      example: "7671,7691,7611",
+      description: `カンマ区切りで ${SATURATION_LIMITS.industries} 個まで。複数の業種は、店を合わせて 1 つの競合として数える (喫茶店 7671・ハンバーガー店 7691・食堂, レストラン 7611 など)。日本標準産業分類の中分類 (2 桁) か細分類 (4 桁、平成25年改定)。例: 58 飲食料品小売業、76 飲食店、7671 喫茶店、5891 コンビニエンスストア、7841 一般公衆浴場業、8231 学習塾、83 医療業、85 社会保険・社会福祉・介護事業。細分類は店名や台帳の業種から決まる店だけを数えるので、中分類より少なく数える`,
+    });
+
   const StatsRequest = AreaRequest.extend({
     radius: Radius.optional().openapi({
       description: "円の半径 (m)。center か points と一緒に渡す",
@@ -549,6 +617,12 @@ export const makeApp = (
     stats: z.array(z.enum(STATS)).min(1).default(["census"]).openapi({
       description:
         "census・facilities・meshes から選ぶ。既定は census。中身は GET /v1/stats・到達圏の stats と同じ。points のときは meshes を指定できない",
+    }),
+    industry: Industry.optional().openapi({
+      type: "string",
+      example: "7671",
+      description:
+        "業種の店の数も返すとき。GET /v1/saturation の industry と同じコードを渡すと、範囲の中の店の数を stats.stores に入れる",
     }),
     geometry: z.boolean().default(false).openapi({
       description:
@@ -673,8 +747,12 @@ export const makeApp = (
     shape: { radius: number } | { isochrone: z.infer<typeof IsochroneArea> },
     stats: Stat[],
     geometry: boolean,
+    industry?: string[],
   ) => {
-    const table = await loadStats(c.env, waitUntilOf(c)).catch(unavailable);
+    const [table, stores] = await Promise.all([
+      loadStats(c.env, waitUntilOf(c)).catch(unavailable),
+      storeQuery(c, industry),
+    ]);
     // 地点の周りの範囲を作って use に渡す。到達圏は範囲を作って数えるまでを枠の中で行い、格子も読んだ行も
     // 枠を返す前に手放す
     type Around = <T>(
@@ -715,7 +793,7 @@ export const makeApp = (
         properties: {
           ...(id !== undefined && { id }),
           center: { latitude, longitude },
-          stats: await statsIn(c.env, table, polygon, stats),
+          stats: await statsIn(c.env, table, polygon, stats, table.rows, stores),
         },
       }));
     // 地点は 1 つずつ数える。持つメモリは 1 地点分で済む
@@ -729,7 +807,7 @@ export const makeApp = (
         type: "FeatureCollection" as const,
         features,
         ...shape,
-        source: statsSource(c.env, table, stats),
+        source: statsSource(c.env, table, stats, stores),
         ...(version !== undefined && {
           routing_source: {
             dataset: c.env.DATASET,
@@ -747,7 +825,7 @@ export const makeApp = (
     "area、center と radius、city_code、points と radius、points と isochrone のどれか 1 つの組で渡してください";
 
   app.openapi(statsPostRoute, async (c) => {
-    const { stats, points, isochrone: iso, geometry, ...input } = c.req.valid("json");
+    const { stats, points, isochrone: iso, geometry, industry, ...input } = c.req.valid("json");
     if (!points) {
       if (iso) return bad(c, COMBINATIONS);
       const found = await areaOf(c.env, input, waitUntilOf(c));
@@ -757,7 +835,7 @@ export const makeApp = (
               "Cache-Control": "no-store",
             })
           : bad(c, found.error);
-      return statsFeature(c, found.polygon, stats, found.properties, "no-store");
+      return statsFeature(c, found.polygon, stats, found.properties, "no-store", industry);
     }
     const { area, center, radius, city_code } = input;
     if (area || center || city_code || (radius === undefined) === (iso === undefined))
@@ -767,7 +845,7 @@ export const makeApp = (
         c,
         "stats: points のときは meshes を指定できません。地図に塗るときは地点ごとに呼んでください",
       );
-    if (radius !== undefined) return pointsStats(c, points, { radius }, stats, geometry);
+    if (radius !== undefined) return pointsStats(c, points, { radius }, stats, geometry, industry);
     if (!iso) return bad(c, COMBINATIONS);
     const scale = scaleOf(iso.mode, iso.walk_speed);
     const { maxMinutes } = MODES[iso.mode];
@@ -782,7 +860,7 @@ export const makeApp = (
         c,
         `points: ${iso.mode} ${iso.minutes} 分の到達圏は ${Math.floor(POINTS_LIMITS[iso.mode] / share)} 地点までにしてください`,
       );
-    return pointsStats(c, points, { isochrone: iso }, stats, geometry);
+    return pointsStats(c, points, { isochrone: iso }, stats, geometry, industry);
   });
 
   const Threshold = z
@@ -1063,27 +1141,6 @@ export const makeApp = (
     })
     .openapi("Saturation");
 
-  const Industry = z
-    .string()
-    .regex(
-      /^(\d{2}|\d{4})(,(\d{2}|\d{4}))*$/,
-      "日本標準産業分類の中分類 (2 桁) か細分類 (4 桁) をカンマ区切りで指定してください",
-    )
-    .transform((v) => v.split(","))
-    .refine((codes) => codes.length <= SATURATION_LIMITS.industries, {
-      message: `業種は ${SATURATION_LIMITS.industries} 個までにしてください`,
-    })
-    .refine((codes) => new Set(codes).size === codes.length, {
-      message: "同じ業種を 2 回指定しないでください",
-    })
-    .refine((codes) => !codes.some((c) => c.length === 4 && codes.includes(c.slice(0, 2))), {
-      message: "中分類とその中の細分類を一緒に指定しないでください (店を 2 回数えるため)",
-    })
-    .openapi({
-      type: "string",
-      example: "7671,7691,7611",
-      description: `カンマ区切りで ${SATURATION_LIMITS.industries} 個まで。複数の業種は、店を合わせて 1 つの競合として数える (喫茶店 7671・ハンバーガー店 7691・食堂, レストラン 7611 など)。日本標準産業分類の中分類 (2 桁) か細分類 (4 桁、平成25年改定)。例: 58 飲食料品小売業、76 飲食店、7671 喫茶店、5891 コンビニエンスストア、7841 一般公衆浴場業、8231 学習塾、83 医療業、85 社会保険・社会福祉・介護事業。細分類は店名や台帳の業種から決まる店だけを数えるので、中分類より少なく数える`,
-    });
   const Catchment = z.number().int().min(250).max(SATURATION_LIMITS.catchment).openapi({
     description: "客が来る範囲とみなす、メッシュの中心からの直線距離 (m)。既定は 1000",
   });

@@ -125,6 +125,12 @@ export const cellsInside = (area: MultiPolygon): Cell[] => {
     });
 };
 
+/** 範囲の中に位置がある店の数 */
+export const storesIn = (stores: Store[], area: MultiPolygon): number => {
+  const inside = insideOf(area);
+  return stores.filter((s) => inside([s.longitude, s.latitude])).length;
+};
+
 /**
  * 並べるメッシュの商圏にかかる 250m メッシュのコード (需要と店を読むメッシュ)。位置が catchment m 以内の店は、
  * 中心が catchment + 対角線の半分以内のメッシュにある
