@@ -5,13 +5,9 @@
 import { openParquet, readRows as readParquetRows, tableFiles, type Version } from "@queria-io/fdl";
 import { type Cell, meshCell, meshCode, type MultiPolygon } from "@queria-io/routes";
 
-import {
-  type DataOrigin,
-  datasetStore,
-  followMain,
-  Unavailable,
-  versionName,
-} from "@queria-io/api-kit";
+import { type DataOrigin, datasetStore, versionName } from "./api/dataset";
+import { Unavailable } from "./api/errors";
+import { follow } from "@queria-io/fdl";
 import { FACILITY_TABLE, insideOf, MESH_TABLE, readRows } from "./stats";
 
 export const INDUSTRY_TABLE = "profile.indicators_by_industry";
@@ -250,7 +246,7 @@ const num = (v: unknown) => (v == null ? null : Number(v));
 /** Queria のデータセットの refs/heads/main が指すバージョンの、/v1/saturation が読む 3 つの表 */
 export const fromSaturationDataset = (dataset: string, origin: DataOrigin = {}): LoadSaturation => {
   const store = datasetStore(dataset, origin);
-  const follow = followMain(store, (v: Version): SaturationTable => {
+  const followed = follow(store, (v: Version): SaturationTable => {
     const files = (table: string) => {
       const found = tableFiles(v, table);
       if (!found) throw new Unavailable(`${table} is missing`);
@@ -313,5 +309,5 @@ export const fromSaturationDataset = (dataset: string, origin: DataOrigin = {}):
       },
     };
   });
-  return async (waitUntil) => (await follow(waitUntil)).value;
+  return async (waitUntil) => (await followed(waitUntil)).value;
 };

@@ -5,11 +5,11 @@ import {
   assetSource,
   type DataOrigin,
   datasetStore,
-  followMainAsync,
   type RangeCache,
-  Unavailable,
   versionName,
-} from "@queria-io/api-kit";
+} from "./api/dataset";
+import { Unavailable } from "./api/errors";
+import { follow } from "@queria-io/fdl";
 import { openParquet, readRows, type Store, tableFiles, type Version } from "@queria-io/fdl";
 import { type Network, type NetworkOptions, pmtilesNetwork } from "@queria-io/routes";
 
@@ -51,7 +51,7 @@ export const fromDataset = (
 ): ((waitUntil?: (p: Promise<unknown>) => void) => Promise<Loaded>) => {
   const store = datasetStore(dataset, origin);
   // tilesets.tilesets を読み終えたものだけを、同じ isolate のほかのリクエストと共有する
-  const follow = followMainAsync(store, async (v): Promise<Loaded> => {
+  const followed = follow(store, async (v): Promise<Loaded> => {
     const byName = await archives(store, v);
     return {
       version: versionName("routes", v),
@@ -67,5 +67,5 @@ export const fromDataset = (
         ),
     };
   });
-  return async (waitUntil) => (await follow(waitUntil)).value;
+  return async (waitUntil) => (await followed(waitUntil)).value;
 };

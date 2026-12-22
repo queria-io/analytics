@@ -158,6 +158,30 @@ describe("POST /v1/stats", () => {
     expect(a.properties.stats.meshes?.length).toBe(a.properties.stats.census.meshes);
   });
 
+  it("takes an isochrone of the routes API as it is, as a Feature or its geometry", async () => {
+    // GET /v1/isochrone of the routes API answers a MultiPolygon Feature with its own properties and source
+    const isochrone = {
+      type: "Feature",
+      geometry: { type: "MultiPolygon", coordinates: [[square(0.01)]] },
+      properties: {
+        mode: "walk",
+        minutes: 5,
+        direction: "in",
+        slope: true,
+        walk_speed: 80,
+        spacing_m: 90,
+      },
+      source: {
+        dataset: "queria/routes",
+        version: "routes-20261202-abcdef12",
+        attribution: "test",
+      },
+    };
+    for (const area of [isochrone, isochrone.geometry]) {
+      expect((await post({ area })).status).toBe(200);
+    }
+  });
+
   it.each(["district", 0])("accepts Feature id %s and 2D or 3D bounding boxes", async (id) => {
     const [west, south] = square(0.01)[0];
     const [east, north] = square(0.01)[2];

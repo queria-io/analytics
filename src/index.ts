@@ -6,14 +6,13 @@ import { createRoute, z } from "@hono/zod-openapi";
 import {
   type ApiBindings,
   apiApp,
-  type DataEnv,
-  dataOriginOf,
   ErrorSchema,
   reject,
   SourceSchema,
-  Unavailable,
   waitUntilOf,
-} from "@queria-io/api-kit";
+} from "./api/app";
+import { type DataEnv, dataOriginOf } from "./api/dataset";
+import { Unavailable } from "./api/errors";
 import {
   type Cell,
   isochrone,
@@ -58,7 +57,7 @@ import {
 } from "./stats";
 import { cachedRows, firstReaching } from "./threshold";
 
-/** DATA・DATA_GATEWAY・QUERIA_TOKEN は読み先 (@queria-io/api-kit の DataEnv)、KEYS はキーの照合 */
+/** DATA・DATA_GATEWAY・QUERIA_TOKEN は読み先 (src/api/dataset.ts の DataEnv)、KEYS はキーの照合 */
 export type Env = DataEnv &
   ApiBindings & {
     /** 経路タイルのデータセット (handle/name)。data.queria.io/datasets/<DATASET>/ から読む */

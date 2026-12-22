@@ -83,7 +83,7 @@ export default defineConfig(({ mode }) => {
             DATASET,
             STATS_DATASET,
             DATA_GATEWAY,
-            // API キーの照合と回数の上限 (@queria-io/api-kit)。queria.io の queria-api-keys
+            // API キーの照合と回数の上限 (src/api)。queria.io の queria-api-keys
             KEYS: bindings.worker({ worker: "queria-api-keys" }),
           },
         },
