@@ -480,3 +480,41 @@ describe("POST /v1/stats with points", () => {
     expect(driving.body.error.message).toContain("5 地点");
   });
 });
+
+describe("POST /v1/stats with industry", () => {
+  const stores = async (body: Record<string, unknown>) => {
+    const res = await post(body);
+    const { features, properties } = (await res.json()) as {
+      features?: { properties: { stats: { stores?: { count: number; industry: string[] } } } }[];
+      properties?: { stats: { stores?: { count: number; industry: string[] } } };
+    };
+    return {
+      status: res.status,
+      counts: (features?.map((f) => f.properties) ?? [properties]).map((p) => p?.stats.stores),
+    };
+  };
+  const EAST = { ...AT, longitude: ORIGIN.lng + 0.03 };
+
+  it("counts the stores located inside each area, not those in the same mesh", async () => {
+    const { counts } = await stores({ points: [AT, EAST], radius: 500, industry: "58,7671" });
+    expect(counts).toMatchObject([{ count: 2, industry: ["58", "7671"] }, { count: 0 }]);
+    // The store is about 11m north of the center, outside a 5m circle in the same mesh
+    const near = { ...AT, latitude: ORIGIN.lat - 0.0001 };
+    expect((await stores({ points: [near], radius: 5, industry: "7671" })).counts).toMatchObject([
+      { count: 0 },
+    ]);
+  });
+
+  it("counts within an isochrone and a single area", async () => {
+    const walk = await stores({ points: [AT], isochrone: { minutes: 5 }, industry: "7671" });
+    expect(walk.counts).toMatchObject([{ count: 1 }]);
+    const circle = await stores({ center: AT, radius: 500, industry: "7671" });
+    expect(circle.counts).toMatchObject([{ count: 1 }]);
+  });
+
+  it("leaves stores out without industry, and refuses an industry with no store", async () => {
+    expect((await stores({ center: AT, radius: 500 })).counts).toEqual([undefined]);
+    expect((await stores({ center: AT, radius: 500, industry: "9999" })).status).toBe(404);
+    expect((await stores({ center: AT, radius: 500, industry: "x" })).status).toBe(400);
+  });
+});
