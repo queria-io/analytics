@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { memoryNetwork, twoWay } from "./fixture";
+import { memoryNetwork, saturationTable, twoWay } from "./fixture";
 import { type Load, type LoadStats, makeApp } from "../src/index";
 
 /** 東西に 100m おきの 40 個の節点を結ぶ道。徒歩で 1 区間 75 秒 (分速 80m) */
 const ORIGIN = { lng: 139.4385, lat: 35.7108 };
+/** ORIGIN in the API's field names */
+const AT = { latitude: ORIGIN.lat, longitude: ORIGIN.lng };
 const lon = Array.from(
   { length: 40 },
   (_, i) => ORIGIN.lng + ((i - 20) * 100) / (111_320 * Math.cos((ORIGIN.lat * Math.PI) / 180)),
@@ -29,7 +31,7 @@ const loadStats: LoadStats = async () => ({
   },
   points: async () => [],
 });
-const app = makeApp(load, loadStats);
+const app = makeApp(load, loadStats, () => async () => saturationTable(ORIGIN));
 const env = { DATASET: "queria/routes", STATS_DATASET: "queria/area_profile" };
 
 type Body = {
@@ -50,6 +52,17 @@ const post = async (body: unknown) =>
     env,
   );
 
+const postSaturation = (area: unknown) =>
+  app.request(
+    "/v1/saturation",
+    {
+      method: "POST",
+      body: JSON.stringify({ area, industry: "58" }),
+      headers: { "Content-Type": "application/json" },
+    },
+    env,
+  );
+
 /** 中心から東西南北に約 1km の正方形 (時計回りで渡す) */
 const square = (d: number): [number, number][] => [
   [ORIGIN.lng - d, ORIGIN.lat - d],
@@ -60,9 +73,22 @@ const square = (d: number): [number, number][] => [
 ];
 
 describe("GET /v1/stats", () => {
+  it("rejects an unknown query parameter", async () => {
+    const res = await app.request(
+      `/v1/stats?latitude=${ORIGIN.lat}&longitude=${ORIGIN.lng}&radius=1000&limt=5`,
+      {},
+      env,
+    );
+    expect(res.status).toBe(400);
+    expect((await json(res)).error).toEqual({
+      code: "invalid_request",
+      message: "Unknown parameter: limt",
+    });
+  });
+
   it("apportions the census of the meshes a circle covers", async () => {
     const res = await app.request(
-      `/v1/stats?lng=${ORIGIN.lng}&lat=${ORIGIN.lat}&radius_m=1000`,
+      `/v1/stats?latitude=${ORIGIN.lat}&longitude=${ORIGIN.lng}&radius=1000`,
       {},
       env,
     );
@@ -70,20 +96,20 @@ describe("GET /v1/stats", () => {
 
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toContain("application/geo+json");
-    expect(body.properties).toMatchObject({ center: ORIGIN, radius_m: 1000 });
+    expect(body.properties).toMatchObject({ center: AT, radius: 1000 });
     // 半径 1km の円は 250m メッシュ (約 6.5 万 m²) 約 48 個分
     expect(body.properties.stats.census.population).toBeGreaterThan(4500);
     expect(body.properties.stats.census.population).toBeLessThan(5100);
     expect(body.source).toEqual({
       dataset: "queria/area_profile",
       version: "area_profile-20261202-abcdef12",
-      attribution: [expect.stringContaining("国勢調査")],
+      attribution: expect.stringContaining("国勢調査"),
     });
   });
 
   it("refuses a radius over 10km", async () => {
     const res = await app.request(
-      `/v1/stats?lng=${ORIGIN.lng}&lat=${ORIGIN.lat}&radius_m=10001`,
+      `/v1/stats?latitude=${ORIGIN.lat}&longitude=${ORIGIN.lng}&radius=10001`,
       {},
       env,
     );
@@ -92,6 +118,26 @@ describe("GET /v1/stats", () => {
 });
 
 describe("POST /v1/stats", () => {
+  it("rejects an unknown JSON key", async () => {
+    const res = await post({ center: AT, radius: 1000, stat: ["census"] });
+    expect(res.status).toBe(400);
+    expect((await json(res)).error).toEqual({
+      code: "invalid_request",
+      message: "Unknown parameter: stat",
+    });
+  });
+
+  it("rejects an unknown key in a GeoJSON geometry", async () => {
+    const res = await post({
+      area: { type: "Polygon", coordinates: [square(0.01)], typo: true },
+    });
+    expect(res.status).toBe(400);
+    expect((await json(res)).error).toEqual({
+      code: "invalid_request",
+      message: "Unknown parameter: typo",
+    });
+  });
+
   it("takes a GeoJSON polygon in either orientation, in a Feature", async () => {
     const polygon = { type: "Polygon", coordinates: [square(0.01)] };
     const [a, b] = await Promise.all([
@@ -99,7 +145,8 @@ describe("POST /v1/stats", () => {
       post({
         area: {
           type: "Feature",
-          properties: {},
+          properties: { name: "square" },
+          source: { dataset: "queria/routes", version: "test", attribution: "test" },
           geometry: { ...polygon, coordinates: [square(0.01).toReversed()] },
         },
         stats: ["census", "meshes"],
@@ -109,6 +156,73 @@ describe("POST /v1/stats", () => {
     expect(a.properties.stats.census.population).toBeGreaterThan(0);
     expect(a.properties.stats.census).toEqual(b.properties.stats.census);
     expect(a.properties.stats.meshes?.length).toBe(a.properties.stats.census.meshes);
+  });
+
+  it("takes an isochrone of the routes API as it is, as a Feature or its geometry", async () => {
+    // GET /v1/isochrone of the routes API answers a MultiPolygon Feature with its own properties and source
+    const isochrone = {
+      type: "Feature",
+      geometry: { type: "MultiPolygon", coordinates: [[square(0.01)]] },
+      properties: {
+        mode: "walk",
+        minutes: 5,
+        direction: "in",
+        slope: true,
+        walk_speed: 80,
+        spacing_m: 90,
+      },
+      source: {
+        dataset: "queria/routes",
+        version: "routes-20261202-abcdef12",
+        attribution: "test",
+      },
+    };
+    for (const area of [isochrone, isochrone.geometry]) {
+      expect((await post({ area })).status).toBe(200);
+    }
+  });
+
+  it.each(["district", 0])("accepts Feature id %s and 2D or 3D bounding boxes", async (id) => {
+    const [west, south] = square(0.01)[0];
+    const [east, north] = square(0.01)[2];
+    const bbox = [west, south, east, north];
+    const polygon = { type: "Polygon", coordinates: [square(0.01)], bbox };
+    const feature = { type: "Feature", id, bbox, geometry: polygon, properties: null };
+    expect((await post({ area: feature })).status).toBe(200);
+    const ring = square(0.01).map(([x, y]) => [x, y, 10]);
+    const multi = {
+      type: "MultiPolygon",
+      coordinates: [[ring]],
+      bbox: [west, south, 10, east, north, 10],
+    };
+    expect((await post({ area: multi })).status).toBe(200);
+    const collection = { type: "FeatureCollection", features: [feature], bbox };
+    expect((await post({ area: collection })).status).toBe(200);
+    expect((await post({ area: { ...collection, features: [feature, feature] } })).status).toBe(
+      400,
+    );
+  });
+
+  it("accepts the stats Feature and a collection with polygon geometries as area", async () => {
+    const one = await post({ center: AT, radius: 500 });
+    const many = await post({ points: [AT], radius: 500, geometry: true });
+    const byRoad = await post({ points: [AT], isochrone: { minutes: 5 }, geometry: true });
+    for (const res of [one, many, byRoad]) {
+      expect(res.status).toBe(200);
+      const area = await res.json();
+      expect((await post({ area })).status).toBe(200);
+      expect((await postSaturation(area)).status).toBe(200);
+    }
+  });
+
+  it("rejects invalid GeoJSON metadata and unknown Feature members", async () => {
+    const geometry = { type: "Polygon", coordinates: [square(0.01)] };
+    const feature = { type: "Feature", geometry };
+    for (const extra of [{ id: true }, { bbox: [1, 2] }, { routing_sorce: {} }]) {
+      const res = await post({ area: { ...feature, ...extra } });
+      expect(res.status).toBe(400);
+      expect((await json(res)).error.code).toBe("invalid_request");
+    }
   });
 
   it("leaves out a hole", async () => {
@@ -124,17 +238,17 @@ describe("POST /v1/stats", () => {
   });
 
   it("takes a circle", async () => {
-    const res = await post({ center: ORIGIN, radius_m: 500 });
+    const res = await post({ center: AT, radius: 500 });
     expect((await json(res)).properties.stats.census.population).toBeGreaterThan(1000);
   });
 
   it("refuses both or neither of an area and a circle, and too large or overlapping an area", async () => {
     const both = await post({
       area: { type: "Polygon", coordinates: [square(0.01)] },
-      center: ORIGIN,
-      radius_m: 500,
+      center: AT,
+      radius: 500,
     });
-    const neither = await post({ center: ORIGIN });
+    const neither = await post({ center: AT });
     const large = await post({ area: { type: "Polygon", coordinates: [square(0.5)] } });
     const outside = await post({
       area: {
@@ -193,7 +307,7 @@ describe("POST /v1/stats", () => {
     };
     const res = await app.request(
       "/v1/stats",
-      { method: "POST", body: JSON.stringify({ center: ORIGIN, radius_m: 500 }) },
+      { method: "POST", body: JSON.stringify({ center: AT, radius: 500 }) },
       { ...env, KEYS },
     );
     expect(res.status).toBe(401);
@@ -202,10 +316,16 @@ describe("POST /v1/stats", () => {
 
 describe("GET /v1/threshold", () => {
   const get = async (query: string) =>
-    json(await app.request(`/v1/threshold?lng=${ORIGIN.lng}&lat=${ORIGIN.lat}&${query}`, {}, env));
+    json(
+      await app.request(
+        `/v1/threshold?latitude=${ORIGIN.lat}&longitude=${ORIGIN.lng}&${query}`,
+        {},
+        env,
+      ),
+    );
   const statsAt = async (radius: number) => {
     const res = await app.request(
-      `/v1/stats?lng=${ORIGIN.lng}&lat=${ORIGIN.lat}&radius_m=${radius}`,
+      `/v1/stats?latitude=${ORIGIN.lat}&longitude=${ORIGIN.lng}&radius=${radius}`,
       {},
       env,
     );
@@ -214,7 +334,7 @@ describe("GET /v1/threshold", () => {
 
   it("finds the least radius whose population reaches the value", async () => {
     const body = await get("mode=circle&value=3000");
-    const radius = body.properties.radius_m as number;
+    const radius = body.properties.radius as number;
 
     expect(body.properties).toMatchObject({ mode: "circle", target: "population", reached: true });
     expect(radius % 50).toBe(0);
@@ -234,7 +354,7 @@ describe("GET /v1/threshold", () => {
     const far = await get("mode=circle&value=100000000");
 
     expect(households.properties.stats.census.households).toBeGreaterThanOrEqual(1200);
-    expect(far.properties).toMatchObject({ reached: false, radius_m: 10000 });
+    expect(far.properties).toMatchObject({ reached: false, radius: 10000 });
   });
 
   it("finds the minutes of the walk along the road", async () => {
@@ -254,9 +374,23 @@ describe("GET /v1/threshold", () => {
     expect(far.properties).toMatchObject({ reached: false, minutes: 60 });
   });
 
+  it.each(["walk", "car"])(
+    "accepts the entire %s threshold Feature in stats and saturation",
+    async (mode) => {
+      const area = await get(`mode=${mode}&value=100`);
+      expect(area.routing_source).toMatchObject({ dataset: "queria/routes" });
+
+      const stats = await post({ area });
+      const saturation = await postSaturation(area);
+      expect(stats.status).toBe(200);
+      expect((await json(stats)).properties.stats.census).toEqual(area.properties.stats.census);
+      expect(saturation.status).toBe(200);
+    },
+  );
+
   it("refuses an unknown target", async () => {
     const res = await app.request(
-      `/v1/threshold?lng=${ORIGIN.lng}&lat=${ORIGIN.lat}&target=income&value=1`,
+      `/v1/threshold?latitude=${ORIGIN.lat}&longitude=${ORIGIN.lng}&target=income&value=1`,
       {},
       env,
     );
@@ -272,7 +406,7 @@ describe("POST /v1/stats with points", () => {
       properties: { id?: string; stats: { census: Record<string, number> } };
     }[];
     isochrone?: Record<string, unknown>;
-    radius_m?: number;
+    radius?: number;
     routing_source?: unknown;
     error: { code: string; message: string };
   };
@@ -282,7 +416,7 @@ describe("POST /v1/stats with points", () => {
   };
   const statsAt = async (lng: number, radius: number) => {
     const res = await app.request(
-      `/v1/stats?lng=${lng}&lat=${ORIGIN.lat}&radius_m=${radius}`,
+      `/v1/stats?latitude=${ORIGIN.lat}&longitude=${lng}&radius=${radius}`,
       {},
       env,
     );
@@ -291,13 +425,13 @@ describe("POST /v1/stats with points", () => {
 
   it("lines up the same circle around each point, in order", async () => {
     const points = [
-      { id: "a", ...ORIGIN },
-      { id: "b", lng: ORIGIN.lng + 0.01, lat: ORIGIN.lat },
+      { id: "a", ...AT },
+      { id: "b", latitude: ORIGIN.lat, longitude: ORIGIN.lng + 0.01 },
     ];
-    const { status, body } = await compare({ points, radius_m: 800 });
+    const { status, body } = await compare({ points, radius: 800 });
 
     expect(status).toBe(200);
-    expect(body).toMatchObject({ type: "FeatureCollection", radius_m: 800 });
+    expect(body).toMatchObject({ type: "FeatureCollection", radius: 800 });
     expect(body.features.map((f) => f.properties.id)).toEqual(["a", "b"]);
     expect(body.features[0]?.geometry).toBeNull();
     expect(body.features[0]?.properties.stats.census).toEqual(await statsAt(ORIGIN.lng, 800));
@@ -309,7 +443,7 @@ describe("POST /v1/stats with points", () => {
 
   it("takes the walk along the road, and returns the areas when asked", async () => {
     const { status, body } = await compare({
-      points: [ORIGIN],
+      points: [AT],
       isochrone: { minutes: 10 },
       geometry: true,
     });
@@ -323,22 +457,22 @@ describe("POST /v1/stats with points", () => {
 
   it("refuses too many points, too much driving, meshes and a mixed request", async () => {
     const many = await compare({
-      points: Array.from({ length: 21 }, () => ORIGIN),
-      radius_m: 500,
+      points: Array.from({ length: 21 }, () => AT),
+      radius: 500,
     });
     const driving = await compare({
-      points: Array.from({ length: 6 }, () => ORIGIN),
+      points: Array.from({ length: 6 }, () => AT),
       isochrone: { mode: "car", minutes: 30 },
     });
     const fifteen = await compare({
-      points: Array.from({ length: 20 }, () => ORIGIN),
+      points: Array.from({ length: 20 }, () => AT),
       isochrone: { mode: "car", minutes: 15 },
     });
-    const long = await compare({ points: [ORIGIN], isochrone: { mode: "car", minutes: 31 } });
-    const meshes = await compare({ points: [ORIGIN], radius_m: 500, stats: ["meshes"] });
-    const both = await compare({ points: [ORIGIN], radius_m: 500, isochrone: { minutes: 5 } });
-    const neither = await compare({ points: [ORIGIN] });
-    const center = await compare({ center: ORIGIN, isochrone: { minutes: 5 } });
+    const long = await compare({ points: [AT], isochrone: { mode: "car", minutes: 31 } });
+    const meshes = await compare({ points: [AT], radius: 500, stats: ["meshes"] });
+    const both = await compare({ points: [AT], radius: 500, isochrone: { minutes: 5 } });
+    const neither = await compare({ points: [AT] });
+    const center = await compare({ center: AT, isochrone: { minutes: 5 } });
 
     expect(
       [many, driving, fifteen, long, meshes, both, neither, center].map((r) => r.status),

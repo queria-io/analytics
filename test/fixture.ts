@@ -1,6 +1,14 @@
 // 1 タイルの道路網。経路タイルの形式 (queria-io/routes の docs/spec.md) で書いて、@queria-io/routes の読み方で読み戻す。
 // queria-io/routes の js/test/fixture.ts と同じ
-import { type Network, parseNodeTile, parseProfileTile, tileAt } from "@queria-io/routes";
+import type { SaturationTable } from "../src/saturation";
+import {
+  meshCell,
+  meshCode,
+  type Network,
+  parseNodeTile,
+  parseProfileTile,
+  tileAt,
+} from "@queria-io/routes";
 
 export interface Arc {
   from: number;
@@ -90,3 +98,41 @@ export function memoryNetwork(
     },
   };
 }
+
+export const saturationTable = (center: { lng: number; lat: number }): SaturationTable => {
+  const cell = meshCell(250);
+  const centerCode = meshCode(
+    [Math.floor(center.lng / cell.lng), Math.floor(center.lat / cell.lat)],
+    250,
+  );
+  return {
+    version: "area_profile-20261202-abcdef12",
+    demand: async (codes) => new Map(codes.includes(centerCode) ? [[centerCode, 1200]] : []),
+    // 58 の店が中心に 1 件、7671 の店が中心に 1 件
+    stores: async (_codes, industries) =>
+      ["58", "7671"]
+        .filter((code) => industries.includes(code))
+        .map(() => ({ mesh_code: centerCode, longitude: center.lng, latitude: center.lat })),
+    industries: async (codes) =>
+      new Map(
+        [
+          ["58", "飲食料品小売業", 300],
+          ["7671", "喫茶店", 100],
+        ]
+          .filter(([code]) => codes?.includes(String(code)) ?? true)
+          .map(([code, name, count]) => [
+            String(code),
+            {
+              industry_code: String(code),
+              industry_name: String(name),
+              facility_count: Number(count),
+              population: 120_000,
+              population_under_15: 15_000,
+              population_15_64: 70_000,
+              population_65_over: 35_000,
+              households: 55_000,
+            },
+          ]),
+      ),
+  };
+};

@@ -3,15 +3,16 @@
 // 客も店も市区町村の境を越えて数える。需要は Queria の area_profile データセットの profile.indicators_by_mesh_250m、
 // 店は profile.facilities、全国の 1 店あたりの需要は profile.indicators_by_industry を読む
 import {
+  follow,
   openParquet,
-  openRef,
   readRows as readParquetRows,
   tableFiles,
   type Version,
 } from "@queria-io/fdl";
 import { type Cell, meshCell, meshCode, type MultiPolygon } from "@queria-io/routes";
 
-import { Unavailable, versionName, type DataOptions, datasetStore } from "./source";
+import { type DataOrigin, datasetStore, versionName } from "./api/dataset";
+import { Unavailable } from "./api/errors";
 import { FACILITY_TABLE, insideOf, MESH_TABLE, readRows } from "./stats";
 
 export const INDUSTRY_TABLE = "profile.indicators_by_industry";
@@ -86,8 +87,8 @@ export const cellsWithin = (center: { lng: number; lat: number }, radius: number
 export type SaturationMesh = {
   rank: number;
   mesh_code: string;
-  lng: number;
-  lat: number;
+  latitude: number;
+  longitude: number;
   demand: number;
   stores: number;
   per_store: number | null;
@@ -201,8 +202,8 @@ export const rankSaturation = (
       return {
         rank: 0,
         mesh_code: meshCode(c, 250),
-        lng: round(at.lng, 6),
-        lat: round(at.lat, 6),
+        latitude: round(at.lat, 6),
+        longitude: round(at.lng, 6),
         ...measure(at),
       };
     })
@@ -248,22 +249,16 @@ export const saturationAt = (
 const num = (v: unknown) => (v == null ? null : Number(v));
 
 /** Queria のデータセットの refs/heads/main が指すバージョンの、/v1/saturation が読む 3 つの表 */
-export const fromSaturationDataset = (
-  dataset: string,
-  options: DataOptions = {},
-): LoadSaturation => {
-  const store = datasetStore(dataset, options);
-  const main = openRef(store, "refs/heads/main");
-  return async (waitUntil) => {
-    const v: Version = await main.current();
-    waitUntil?.(main.refresh().catch(console.error));
+export const fromSaturationDataset = (dataset: string, origin: DataOrigin = {}): LoadSaturation => {
+  const store = datasetStore(dataset, origin);
+  const followed = follow(store, (v: Version): SaturationTable => {
     const files = (table: string) => {
       const found = tableFiles(v, table);
       if (!found) throw new Unavailable(`${table} is missing`);
       return found;
     };
     return {
-      version: versionName(v, dataset.split("/").at(-1)!),
+      version: versionName(dataset.split("/").at(-1)!, v),
       demand: async (codes, demand) => {
         const column = `census_${demand}`;
         const rows = await readRows<{ mesh_code: string } & Record<string, unknown>>(
@@ -318,5 +313,6 @@ export const fromSaturationDataset = (
         );
       },
     };
-  };
+  });
+  return async (waitUntil) => (await followed(waitUntil)).value;
 };
