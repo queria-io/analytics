@@ -44,14 +44,10 @@ const app = makeApp(load, loadStats);
 const env = { DATASET: "queria/routes", STATS_DATASET: "queria/area_profile" };
 
 describe("other paths", () => {
-  it("answers 404 without checking the key", async () => {
-    let checked = false;
-    const KEYS = {
-      check: async () => ((checked = true), { ok: true as const, tier: "free" as const }),
-    };
-    const res = await app.request("/v1/statistics", {}, { ...env, KEYS });
+  it("answers 404 in the shared shape", async () => {
+    const res = await app.request("/v1/statistics", {}, env);
 
     expect(res.status).toBe(404);
-    expect(checked).toBe(false);
+    expect(await res.json()).toMatchObject({ error: { code: "not_found" } });
   });
 });

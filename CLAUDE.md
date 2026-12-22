@@ -4,7 +4,7 @@ Queria の分析の API（analytics.queria.io）。利用者が決めた範囲�
 
 - 作り置きの値は入れない。地点・町丁目・市区町村・250m メッシュ・法人ごとに決まる値は area_profile などのデータセットの列にし、profile が返す。ここには範囲や業種で答えが変わる計算だけを置く
 - 経路と到達圏そのものは routes が返す。到達圏は routes と同じ npm の `@queria-io/routes` で計算し、計算のコードをこちらに写さない
-- 範囲は共通の形（`area`・`center` と `radius_m`・`city_code`）で受ける。新しいエンドポイントも同じ形にする
+- 範囲は共通の形（`area`・`center` と `radius`・`city_code`）で受ける。新しいエンドポイントも同じ形にする
 - データセットの Parquet は data.queria.io からデータセットの名前で Range で読む（fdl-js）。表の列・並び・行グループは `queria-io/dataset-area-profile` の `dbt_project.yml` が決めるので、片方だけ変えない
 - `pnpm test`・`pnpm typecheck`・`pnpm check` を通してから PR を出す
 - `main` への直接コミットはしない。PR にして出し、マージは人間が行う。コミットメッセージは Conventional Commits
