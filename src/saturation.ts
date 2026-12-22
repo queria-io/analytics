@@ -2,12 +2,17 @@
 // 需要 (国勢調査の人口など) と同じ業種の店の数を数え、「もう 1 店出したときの 1 店あたりの需要」で並べる。
 // 客も店も市区町村の境を越えて数える。需要は Queria の area_profile データセットの profile.indicators_by_mesh_250m、
 // 店は profile.facilities、全国の 1 店あたりの需要は profile.indicators_by_industry を読む
-import { openParquet, readRows as readParquetRows, tableFiles, type Version } from "@queria-io/fdl";
+import {
+  follow,
+  openParquet,
+  readRows as readParquetRows,
+  tableFiles,
+  type Version,
+} from "@queria-io/fdl";
 import { type Cell, meshCell, meshCode, type MultiPolygon } from "@queria-io/routes";
 
 import { type DataOrigin, datasetStore, versionName } from "./api/dataset";
 import { Unavailable } from "./api/errors";
-import { follow } from "@queria-io/fdl";
 import { FACILITY_TABLE, insideOf, MESH_TABLE, readRows } from "./stats";
 
 export const INDUSTRY_TABLE = "profile.indicators_by_industry";

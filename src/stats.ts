@@ -6,9 +6,10 @@ import {
   cacheApiFooterCache,
   type Condition,
   type DataFile,
+  follow,
   openParquet,
-  readWhere,
   readRows as readParquetRows,
+  readWhere,
   type RowRange,
   rowRangesFor,
   type Store,
@@ -19,7 +20,6 @@ import type { MeshShare, MultiPolygon } from "@queria-io/routes";
 
 import { type DataOrigin, datasetStore, versionName } from "./api/dataset";
 import { Unavailable } from "./api/errors";
-import { follow } from "@queria-io/fdl";
 
 export const MESH_TABLE = "profile.indicators_by_mesh_250m";
 export const FACILITY_TABLE = "profile.facilities";
