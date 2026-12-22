@@ -56,6 +56,8 @@ curl -X POST "https://analytics.queria.io/v1/stats" -H "Authorization: Bearer $Q
 
 円は `"radius":1000`、到達圏は `"isochrone":{"mode":"walk","minutes":10}` のように渡し、到達圏は `direction`・`slope`・`walk_speed` も routes.queria.io の `/v1/isochrone` と同じく渡せます。`points` のときは `meshes` を指定できません。応答は GeoJSON の FeatureCollection で、`features` が `points` と同じ順に並び、`properties` に `id`・`center`・`stats` を返します。`"geometry": true` を渡すと各地点の範囲を `geometry` に入れます（既定は `null`）。道に寄せられない地点は到達圏が空で、値は 0 です。
 
+`"industry":"7671"` を渡すと、範囲の中にある業種の店の数を `stats.stores.count` に入れます。業種の渡し方は `/v1/saturation` と同じで、`area`・`center`・`city_code`・`points` のどれとも一緒に使えます。`stats` に指定がなくても返します。
+
 到達圏は地点ごとに 1 回ずつ計算するので、地点ごとの（分数 ÷ 分数の上限）² の合計を徒歩 20、車 5 までにしています（徒歩は 60 分でも 20 地点、車は 30 分で 5 地点・15 分で 20 地点）。地点は 1 つずつ集計し、到達圏の格子と読んだメッシュの行は地点ごとに解放します。手元の `pnpm dev` から data.queria.io を公開の URL で読んで測った結果（`census,facilities`、2 回目）は次のとおりです。地点は新宿の周りに 1km おきに置きました。
 
 | 条件 | 応答時間 |
