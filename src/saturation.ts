@@ -14,19 +14,10 @@ import { type Cell, meshCell, meshCode, type MultiPolygon } from "@queria-io/rou
 import { type DataOrigin, datasetStore, versionName } from "./api/dataset";
 import { Unavailable } from "./api/errors";
 import { inMeshGrid, outsideMeshGrid, outsideMeshLatitudes } from "./area";
+import { type Demand, DEMANDS } from "./columns";
 import { FACILITY_TABLE, insideOf, MESH_TABLE, readRows } from "./stats";
 
 export const INDUSTRY_TABLE = "profile.indicators_by_industry";
-
-/** 需要に選べる profile.indicators_by_mesh_250m の列。応答と profile.indicators_by_industry では census_ を外した名前 */
-export const DEMANDS = [
-  "population",
-  "population_under_15",
-  "population_15_64",
-  "population_65_over",
-  "households",
-] as const;
-export type Demand = (typeof DEMANDS)[number];
 
 /** 店 1 件 */
 export type Store = { mesh_code: string; longitude: number; latitude: number };
