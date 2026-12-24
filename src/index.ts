@@ -49,6 +49,7 @@ import {
 } from "./saturation";
 import { fromDataset, type Loaded } from "./source";
 import {
+  agesOf,
   CENSUS_COLUMNS,
   censusOf,
   edgeMeshes,
@@ -78,6 +79,9 @@ const attributionOf = (parts: string[]) => parts.join(" / ");
 const CENSUS_ATTRIBUTION = [
   "出典: 政府統計の総合窓口 (e-Stat)、総務省統計局「令和2年国勢調査」250m メッシュ統計",
 ];
+const AGE_ATTRIBUTION = [
+  "出典: 政府統計の総合窓口 (e-Stat)、総務省統計局「令和2年国勢調査」小地域集計",
+];
 const FACILITY_ATTRIBUTION = [
   "出典: Queria の poi (自治体の営業許可の台帳・公的な施設一覧・AllThePlaces を突き合わせたもの)",
   "© Overture Maps Foundation",
@@ -85,7 +89,7 @@ const FACILITY_ATTRIBUTION = [
 ];
 
 /** stats に指定できるもの。カンマで区切って複数指定できる */
-const STATS = ["census", "facilities", "meshes"] as const;
+const STATS = ["census", "ages", "facilities", "meshes"] as const;
 type Stat = (typeof STATS)[number];
 
 /** 応答の census の名前 (列から census_ を外したもの)。限界値商圏の target に指定できる */
@@ -221,6 +225,29 @@ export const makeApp = (
           description:
             "令和2年国勢調査の 250m メッシュ統計を、範囲が重なる面積の割合で按分した合計 (メッシュの中では一様に住むと仮定)。年齢・世帯の種類・外国人の内訳は秘匿のメッシュを含まないので、合計が population・households に届かないことがある。年齢は 0〜14 歳・15〜64 歳・65 歳以上・75 歳以上・85 歳以上・95 歳以上 (65 歳以上は 75 歳以上を含む) で、それぞれ男女別の値がある",
         }),
+      ages: z
+        .object({
+          groups: z.array(
+            z.object({
+              age_from: z.number().int(),
+              age_to: z.number().int().nullable().openapi({ description: "75 歳以上は null" }),
+              male: z.number().int(),
+              female: z.number().int(),
+            }),
+          ),
+          age_unknown: z.number().int().openapi({ description: "年齢不詳の人口 (男女計)" }),
+          small_areas: z.number().int().openapi({ description: "合計した町丁目の数" }),
+          suppressed_small_areas: z.number().int().openapi({
+            description:
+              "代表点が範囲に入るが、秘匿で値の無い町丁目の数。人口は合算先の町丁目に含まれる",
+          }),
+          source: z.lazy(() => Source),
+        })
+        .optional()
+        .openapi({
+          description:
+            "男女別の 5 歳階級の人口 (人口ピラミッド)。令和2年国勢調査の町丁目のうち、代表点が範囲に入るものをまるごと合計する。按分しないので census の人口とは一致せず、狭い範囲では町丁目が 1 つも入らず 0 になることがある (small_areas で確かめる)",
+        }),
       facilities: z
         .object({
           ...Object.fromEntries(FACILITY_COLUMNS.map((c) => [c, z.number().int()])),
@@ -312,6 +339,11 @@ export const makeApp = (
     return meshShares(area, 250).filter(({ code }) => /^\d{2}[1-7]\d{7}$/.test(code));
   };
 
+  const agesIn = async (table: MeshTable, shares: { code: string }[]) => {
+    if (!table.ages) throw new Unavailable("the age table is missing");
+    return table.ages(shares.map((s) => s.code));
+  };
+
   /**
    * 範囲が重なる 250m メッシュの値を按分して合計する (施設は端のメッシュの点を数える)。指定された stats だけを返す。
    * rowsOf は限界値商圏で読んだ行を使い回すときに渡す
@@ -325,12 +357,13 @@ export const makeApp = (
     stores?: StoreQuery,
   ) => {
     const shares = sharesOf(area);
-    const [rows, points, shops] = await Promise.all([
+    const [rows, points, ages, shops] = await Promise.all([
       rowsOf(
         shares.map((s) => s.code),
         asked.includes("meshes"),
       ),
       asked.includes("facilities") ? table.points(edgeMeshes(shares)) : [],
+      asked.includes("ages") ? agesIn(table, shares) : [],
       stores?.table.stores(
         shares.map((s) => s.code),
         stores.industry,
@@ -344,6 +377,9 @@ export const makeApp = (
     return {
       ...(asked.includes("census") && {
         census: { ...censusOf(shares, rows), source: source(CENSUS_ATTRIBUTION) },
+      }),
+      ...(asked.includes("ages") && {
+        ages: { ...agesOf(ages, area), source: source(AGE_ATTRIBUTION) },
       }),
       ...(asked.includes("facilities") && {
         facilities: {
@@ -368,9 +404,12 @@ export const makeApp = (
     dataset: env.STATS_DATASET,
     version: table.version,
     attribution: attributionOf([
-      ...(asked.some((a) => a !== "facilities") ? CENSUS_ATTRIBUTION : []),
+      ...(asked.some((a) => a === "census" || a === "meshes") ? CENSUS_ATTRIBUTION : []),
+      ...(asked.includes("ages") ? AGE_ATTRIBUTION : []),
       // meshes もメッシュごとの施設の件数を返すので、施設の出典を入れる
-      ...(stores || asked.some((a) => a !== "census") ? FACILITY_ATTRIBUTION : []),
+      ...(stores || asked.some((a) => a === "facilities" || a === "meshes")
+        ? FACILITY_ATTRIBUTION
+        : []),
     ]),
   });
 
@@ -459,7 +498,7 @@ export const makeApp = (
     500: error("250m メッシュの表を読めない"),
   };
 
-  const STATS_DESCRIPTION = `カンマ区切りで指定する。既定は census。census: 範囲の中の人口・男女・年齢区分・世帯の人員と種類 (令和2年国勢調査の 250m メッシュを重なる面積で按分)。facilities: 範囲の中の施設の件数。meshes: 重なる 250m メッシュごとの割合と値。地域メッシュの範囲外のセルは含めない。指定しても 1 回と数える`;
+  const STATS_DESCRIPTION = `カンマ区切りで指定する。既定は census。census: 範囲の中の人口・男女・年齢区分・世帯の人員と種類 (令和2年国勢調査の 250m メッシュを重なる面積で按分)。ages: 男女別の 5 歳階級の人口 (代表点が範囲に入る町丁目の合計)。facilities: 範囲の中の施設の件数。meshes: 重なる 250m メッシュごとの割合と値。地域メッシュの範囲外のセルは含めない。指定しても 1 回と数える`;
 
   /** 渡された範囲の大きさと形を確かめる。受けられなければその理由 */
   const areaError = (area: MultiPolygon) =>
@@ -643,7 +682,7 @@ export const makeApp = (
     }),
     stats: z.array(z.enum(STATS)).min(1).default(["census"]).openapi({
       description:
-        "census・facilities・meshes から選ぶ。既定は census。中身は GET /v1/stats・到達圏の stats と同じ。points のときは meshes を指定できない",
+        "census・ages・facilities・meshes から選ぶ。既定は census。中身は GET /v1/stats・到達圏の stats と同じ。points のときは meshes を指定できない",
     }),
     industry: Industry.optional().openapi({
       type: "string",

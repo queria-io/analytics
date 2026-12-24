@@ -30,6 +30,19 @@ const loadStats: LoadStats = async () => ({
     }));
   },
   points: async () => [],
+  // 中心の町丁目、約 900m 東の町丁目、中心にある秘匿の町丁目
+  ages: async (codes) =>
+    [
+      {
+        longitude: ORIGIN.lng,
+        latitude: ORIGIN.lat,
+        male_0_4: 10,
+        female_75_over: 7,
+        age_unknown: 2,
+      },
+      { longitude: ORIGIN.lng + 0.01, latitude: ORIGIN.lat, male_0_4: 100, age_unknown: 0 },
+      { longitude: ORIGIN.lng, latitude: ORIGIN.lat, male_0_4: null, age_unknown: null },
+    ].map((row) => ({ ...row, mesh_250m_code: codes[0] })),
 });
 const app = makeApp(load, loadStats, () => async () => saturationTable(ORIGIN));
 const env = { DATASET: "queria/routes", STATS_DATASET: "queria/area_profile" };
@@ -585,6 +598,35 @@ describe("POST /v1/stats with points", () => {
       [many, driving, fifteen, long, meshes, both, neither, center].map((r) => r.status),
     ).toEqual([400, 400, 200, 400, 400, 400, 400, 400]);
     expect(driving.body.error.message).toContain("5 points");
+  });
+});
+
+describe("POST /v1/stats with ages", () => {
+  const ages = async (radius: number) => {
+    const res = await post({ points: [AT], radius, stats: ["ages"] });
+    const { features, source } = (await res.json()) as {
+      features: { properties: { stats: Record<string, Record<string, unknown>> } }[];
+      source: { attribution: string };
+    };
+    return { stats: features[0].properties.stats, source };
+  };
+
+  it("sums the small areas whose point is inside, and only counts the suppressed ones", async () => {
+    const { stats, source } = await ages(500);
+    expect(Object.keys(stats)).toEqual(["ages"]);
+    expect(stats.ages).toMatchObject({ age_unknown: 2, small_areas: 1, suppressed_small_areas: 1 });
+    const groups = stats.ages.groups as unknown[];
+    expect(groups).toHaveLength(16);
+    expect(groups[0]).toEqual({ age_from: 0, age_to: 4, male: 10, female: 0 });
+    expect(groups[15]).toEqual({ age_from: 75, age_to: null, male: 0, female: 7 });
+    expect(source.attribution).toContain("小地域集計");
+    expect(source.attribution).not.toContain("250m メッシュ統計");
+  });
+
+  it("takes in more small areas as the area grows", async () => {
+    const { stats } = await ages(1500);
+    expect(stats.ages).toMatchObject({ small_areas: 2 });
+    expect((stats.ages.groups as { male: number }[])[0].male).toBe(110);
   });
 });
 
