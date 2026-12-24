@@ -162,7 +162,24 @@ pnpm run deploy:stg   # stg（analytics.stg.queria.io）
 
 Cloudflare の Workers Builds が、`production` ブランチへの push で本番（`queria-analytics`、https://analytics.queria.io）に、`main` への push で stg（`queria-analytics-stg`、https://analytics.stg.queria.io）にデプロイします。main に入った変更は、main → production の PR を「Create a merge commit」でマージすると本番に出ます。
 
-stg は誰でも呼べますが、stg の Queria で発行した API キーが要ります。キーは stg の Queria で照合します。データは本番と同じ data.queria.io の公開データセットを読みます。手でデプロイするときは `pnpm run deploy`（本番）か `pnpm run deploy:stg`（stg）を実行します。
+stg は誰でも呼べますが、stg の Queria で発行した API キーが要ります。キーは stg の Queria で照合します。手でデプロイするときは `pnpm run deploy`（本番）か `pnpm run deploy:stg`（stg）を実行します。
+
+### stg の表の索引
+
+経路タイルは、stg でも本番と同じ data.queria.io の公開データセットを読みます。250m メッシュ・施設・町丁目・市区町村・業種の表は、本番とセルフホストが data.queria.io の Parquet から読むのに対し、stg は R2 バケット `analytics-index-stg` に置いた索引から読みます。索引は [static-db-builder](https://github.com/queria-io/static-db-builder) が `area_profile` データセットから作り、行をメッシュコードの順に並べます。隣り合うメッシュを 1 回の読み取りでまとめて取れます。返す値はどちらも同じです。
+
+索引の内容は [`sdb.config.ts`](sdb.config.ts)、読む処理は [`src/index-tables.ts`](src/index-tables.ts) にあります。次のコマンドで索引を作って置きます。R2 の API トークン（S3 互換）を使います。
+
+```bash
+export CLOUDFLARE_ACCOUNT_ID=…
+export R2_ACCESS_KEY_ID=…
+export R2_SECRET_ACCESS_KEY=…
+pnpm index:build   # 手元の .sdb/ に作る（約 125MB）
+pnpm index:stg     # 作って analytics-index-stg に置き、stg が読むバージョンを切り替える
+```
+
+- バケットに索引が無いと、stg の `/v1/stats`・`/v1/threshold`・`/v1/saturation`・`/v1/industries` は 500 を返します。`INDEX` をバインドした Worker をデプロイする前に `pnpm index:stg` を実行します
+- `area_profile` が更新されても索引は自動では変わりません。新しいデータにするときは `pnpm index:stg` をもう一度実行します。Worker のデプロイは要らず、動いている Worker は最後の確認から 1 分たった後の要求で新しいバージョンを確かめます
 
 ## ライセンス
 

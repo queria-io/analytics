@@ -34,11 +34,11 @@ import {
   vertices,
 } from "./area";
 import { memoryBudget } from "./budget";
+import { CENSUS_COLUMNS, DEMANDS, FACILITY_COLUMNS } from "./columns";
 import {
   catchmentCodes,
   cellsInside,
   cellsWithin,
-  DEMANDS,
   fromSaturationDataset,
   type LoadSaturation,
   pointCodes,
@@ -47,13 +47,12 @@ import {
   type SaturationTable,
   storesIn,
 } from "./saturation";
+import { bucketFiles, fromIndex } from "./index-tables";
 import { fromDataset, type Loaded } from "./source";
 import {
   agesOf,
-  CENSUS_COLUMNS,
   censusOf,
   edgeMeshes,
-  FACILITY_COLUMNS,
   facilitiesOf,
   fromMeshDataset,
   type MeshRow,
@@ -69,6 +68,8 @@ export type Env = DataEnv &
     DATASET: string;
     /** stats の 250m メッシュのデータセット (handle/name)。profile.indicators_by_mesh_250m と profile.facilities を読む (src/stats.ts) */
     STATS_DATASET: string;
+    /** STATS_DATASET の表の索引を sdb deploy が置いた R2 バケット。あれば、data.queria.io の代わりに読む (src/index-tables.ts) */
+    INDEX?: R2Bucket;
   };
 
 const API_VERSION = "0.1.0";
@@ -151,8 +152,13 @@ export type Load = (env: Env, waitUntil?: (p: Promise<unknown>) => void) => Prom
 /** stats のメッシュの表を読む。テストでは手元の行を渡す */
 export type LoadStats = (env: Env, waitUntil?: (p: Promise<unknown>) => void) => Promise<MeshTable>;
 
+/** 索引を isolate の中で使い回す。stats と saturation は同じバージョンを読む */
+let openedIndex: ReturnType<typeof fromIndex> | undefined;
+const indexOf = (bucket: R2Bucket) => (openedIndex ??= fromIndex(bucketFiles(bucket)));
+
 const openedSaturation = new Map<string, LoadSaturation>();
 const saturationFromQueria = (env: Env): LoadSaturation => {
+  if (env.INDEX) return indexOf(env.INDEX);
   const { STATS_DATASET } = env;
   const open =
     openedSaturation.get(STATS_DATASET) ?? fromSaturationDataset(STATS_DATASET, dataOriginOf(env));
@@ -183,6 +189,7 @@ export const SATURATION_LIMITS = {
 
 const openedStats = new Map<string, ReturnType<typeof fromMeshDataset>>();
 const statsFromQueria: LoadStats = (env, waitUntil) => {
+  if (env.INDEX) return indexOf(env.INDEX)(waitUntil);
   const { STATS_DATASET } = env;
   const open = openedStats.get(STATS_DATASET) ?? fromMeshDataset(STATS_DATASET, dataOriginOf(env));
   openedStats.set(STATS_DATASET, open);
