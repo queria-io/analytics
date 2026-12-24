@@ -51,3 +51,28 @@ describe("other paths", () => {
     expect(await res.json()).toMatchObject({ error: { code: "not_found" } });
   });
 });
+
+it("publishes matching saturation limits for GET and POST", async () => {
+  const res = await app.request("/openapi.json", {}, env);
+  const limit = { default: 10, maximum: 500, description: expect.stringContaining("地図") };
+  expect(await res.json()).toMatchObject({
+    paths: {
+      "/v1/saturation": {
+        get: {
+          parameters: expect.arrayContaining([
+            expect.objectContaining({ name: "limit", schema: expect.objectContaining(limit) }),
+            expect.objectContaining({
+              name: "catchment_radius",
+              schema: expect.objectContaining({ maximum: 3000 }),
+            }),
+          ]),
+        },
+      },
+    },
+    components: {
+      schemas: {
+        SaturationRequest: { properties: { limit, local_government_code: { type: "string" } } },
+      },
+    },
+  });
+});
