@@ -126,9 +126,9 @@ describe("shapeError", () => {
   });
 
   it("refuses overlapping parts, a part inside another, a crossing ring and a hole outside", () => {
-    expect(shapeError(multi([sq(0, 0, 1)], [sq(0, 0, 1)]))).toContain("重な");
-    expect(shapeError(multi([sq(0, 0, 1)], [sq(0.5, 0.5, 1)]))).toContain("交わ");
-    expect(shapeError(multi([sq(0, 0, 1)], [sq(0.25, 0.25, 0.5)]))).toContain("重な");
+    expect(shapeError(multi([sq(0, 0, 1)], [sq(0, 0, 1)]))).toContain("overlap");
+    expect(shapeError(multi([sq(0, 0, 1)], [sq(0.5, 0.5, 1)]))).toContain("intersect");
+    expect(shapeError(multi([sq(0, 0, 1)], [sq(0.25, 0.25, 0.5)]))).toContain("overlap");
     const bowtie: [number, number][] = [
       [0, 0],
       [1, 1],
@@ -136,8 +136,8 @@ describe("shapeError", () => {
       [0, 1],
       [0, 0],
     ];
-    expect(shapeError(multi([bowtie]))).toContain("交わ");
-    expect(shapeError(multi([sq(0, 0, 1), sq(2, 2, 0.5)]))).toContain("穴");
+    expect(shapeError(multi([bowtie]))).toContain("intersect");
+    expect(shapeError(multi([sq(0, 0, 1), sq(2, 2, 0.5)]))).toContain("hole");
   });
 
   it("accepts a circle", () => {
