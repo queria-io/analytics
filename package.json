@@ -23,7 +23,7 @@
     "@queria-io/routes": "^0.4.0",
     "hono": "^4.13.14",
     "pmtiles": "^4.5.0",
-    "static-db-builder": "github:queria-io/static-db-builder#f24654dd34b9040fad3464844bbc68656db7bb3a",
+    "static-db-builder": "github:queria-io/static-db-builder#e4b1712100c9e3e9aa0c6929456f882c24c52a77",
     "zod": "^4.6.7"
   },
   "devDependencies": {
