@@ -60,6 +60,53 @@ const tiers = new WeakMap<Request, string>();
 export const tierOf = (c: Context): string | undefined => tiers.get(c.req.raw);
 
 /**
+ * The rows a batch call carries, from its JSON body ({} when there is none) and its query.
+ * Return undefined for a call the handler will refuse: it counts as 1
+ */
+export type UnitsOf = (body: Record<string, unknown>, query: URLSearchParams) => number | undefined;
+
+/** The length of `list` when it has 1 to `max` rows, for UnitsOf */
+export const rows = (list: unknown, max: number): number | undefined =>
+  Array.isArray(list) && list.length >= 1 && list.length <= max ? list.length : undefined;
+
+/** Bodies larger than this are not read to count rows */
+const UNITS_BODY_BYTES = 1024 * 1024;
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** The body as JSON, read from a copy so the handler can read it again. {} if it is not a JSON object or too large */
+const bodyIn = async (request: Request): Promise<Record<string, unknown>> => {
+  if (request.method !== "POST" || !request.body) return {};
+  const reader = request.clone().body?.getReader();
+  if (!reader) return {};
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > UNITS_BODY_BYTES) {
+      // Not awaited: a copy's cancel settles only when the handler's side is done too
+      reader.cancel().catch(() => undefined);
+      return {};
+    }
+    chunks.push(value);
+  }
+  try {
+    const body: unknown = JSON.parse(await new Blob(chunks).text());
+    return isRecord(body) ? body : {};
+  } catch {
+    return {};
+  }
+};
+
+const unitsIn = async (request: Request, unitsOf: UnitsOf): Promise<number> => {
+  const units = unitsOf(await bodyIn(request), new URL(request.url).searchParams);
+  return units !== undefined && Number.isInteger(units) && units >= 1 ? units : 1;
+};
+
+/**
  * A new app for the API `api` (the name in queria-api-keys). Invalid input is invalid_request,
  * ApiError is answered with its code, Unavailable and anything else with internal
  */
@@ -67,7 +114,7 @@ export const apiApp = <E extends Env & { Bindings: ApiBindings }>(
   api: string,
   /** The message for invalid input, if the API words it itself. Defaults to "<path>: <message>" of the first issue */
   invalidMessage?: (issues: readonly Issue[], path: string) => string,
-  options?: { sessionPaths?: readonly string[] },
+  options?: { sessionPaths?: readonly string[]; units?: Readonly<Record<string, UnitsOf>> },
 ) => {
   const app = new OpenAPIHono<E>({
     defaultHook: (result, c) => {
@@ -101,7 +148,9 @@ export const apiApp = <E extends Env & { Bindings: ApiBindings }>(
   );
   app.use("/v1/*", async (c, next) => {
     if (c.req.method === "OPTIONS") return next();
-    const count: Pick<KeyCheck, "session"> = {};
+    const count: Pick<KeyCheck, "session" | "units"> = {};
+    const unitsOf = options?.units?.[c.req.path];
+    if (unitsOf) count.units = await unitsIn(c.req.raw, unitsOf);
     if (c.req.method === "GET" && options?.sessionPaths?.includes(c.req.path)) {
       const values = c.req.queries("session");
       if (values) {

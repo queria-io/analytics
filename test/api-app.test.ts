@@ -2,7 +2,7 @@ import { createRoute, z } from "@hono/zod-openapi";
 import { validator } from "hono/validator";
 import { describe, expect, it } from "vitest";
 
-import { apiApp, tierOf } from "../src/api/app";
+import { apiApp, rows, tierOf } from "../src/api/app";
 import { ApiError, Unavailable } from "../src/api/errors";
 import { type KeyService, keyOf } from "../src/api/keys";
 import { rejectUnknown } from "../src/api/parameters";
@@ -194,5 +194,53 @@ describe("unknown parameters", () => {
     expect(() => rejectUnknown(new URLSearchParams("limt=5"), ["limit"])).toThrow(
       "Unknown parameter: limt",
     );
+  });
+});
+
+describe("units", () => {
+  const seen: { units?: number }[] = [];
+  const app = apiApp<{ Bindings: { KEYS?: KeyService } }>("t", undefined, {
+    units: {
+      "/v1/batch": (body, query) => rows(body.items ?? query.getAll("item"), 3),
+    },
+  });
+  app.post("/v1/batch", async (c) => c.json(await c.req.json()));
+  app.get("/v1/batch", (c) => c.text("ok"));
+  app.get("/v1/one", (c) => c.text("ok"));
+  const service = keys({ ok: true, tier: "free" }, seen);
+  const post = (body: string) =>
+    app.request(
+      "/v1/batch",
+      { method: "POST", headers: { "Content-Type": "application/json" }, body },
+      { KEYS: service },
+    );
+  const unitsOf = async (call: () => Response | Promise<Response>) => {
+    seen.length = 0;
+    await call();
+    return seen[0]?.units;
+  };
+
+  it("counts the rows of a batch body, and the handler still reads the body", async () => {
+    seen.length = 0;
+    const res = await post('{"items":["a","b","c"]}');
+    expect(seen[0]?.units).toBe(3);
+    expect(await res.json()).toEqual({ items: ["a", "b", "c"] });
+  });
+
+  it("counts the repeated query of a GET batch", async () => {
+    expect(await unitsOf(() => app.request("/v1/batch?item=a&item=b", {}, { KEYS: service }))).toBe(
+      2,
+    );
+  });
+
+  it("counts 1 for a call the handler refuses", async () => {
+    expect(await unitsOf(() => post('{"items":["a","b","c","d"]}'))).toBe(1);
+    expect(await unitsOf(() => post('{"items":[]}'))).toBe(1);
+    expect(await unitsOf(() => post("not json"))).toBe(1);
+    expect(await unitsOf(() => post(`{"items":["${"a".repeat(1024 * 1024)}"]}`))).toBe(1);
+  });
+
+  it("passes no units on other paths", async () => {
+    expect(await unitsOf(() => app.request("/v1/one", {}, { KEYS: service }))).toBeUndefined();
   });
 });

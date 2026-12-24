@@ -8,6 +8,7 @@ import {
   apiApp,
   ErrorSchema,
   reject,
+  rows,
   SourceSchema,
   waitUntilOf,
 } from "./api/app";
@@ -203,7 +204,9 @@ export const makeApp = (
   loadStats: LoadStats = statsFromQueria,
   loadSaturation: (env: Env) => LoadSaturation = saturationFromQueria,
 ) => {
-  const app = apiApp<{ Bindings: Env }>("analytics");
+  const app = apiApp<{ Bindings: Env }>("analytics", undefined, {
+    units: { "/v1/stats": (body) => rows(body.points, POINTS_LIMITS.points) },
+  });
 
   const Source = SourceSchema;
 
@@ -794,7 +797,7 @@ export const makeApp = (
       `points と radius か isochrone: 地点 (${POINTS_LIMITS.points} 地点まで) のそれぞれに同じ条件の円か到達圏を取り、地点ごとの値を並べた FeatureCollection を返す (候補地の比較)。どの値をどれだけ重く見るかは使う側で決める。`,
       `車 30 分の到達圏と同程度の読み込み量に抑えるため、市区町村に含まれる範囲と多角形の外接矩形はそれぞれ 250m メッシュ ${AREA_LIMITS.meshes.toLocaleString()} 個 (約 ${Math.round((AREA_LIMITS.meshes * 0.0625) / 10) * 10}km²) まで。辺の交差を検査するため、頂点は ${AREA_LIMITS.vertices.toLocaleString()} 個まで。`,
       `到達圏の計算時間とメモリは分数の 2 乗にほぼ比例するため、地点ごとの (分数 ÷ 分数の上限)² の合計を徒歩 ${POINTS_LIMITS.walk}、車 ${POINTS_LIMITS.car} までにする (車 ${MODES.car.maxMinutes} 分なら ${POINTS_LIMITS.car} 地点、${MODES.car.maxMinutes / 2} 分なら ${POINTS_LIMITS.car * 4} 地点)。道路網の対象外の地点や道に寄せられない地点は範囲が空で、値は 0 になる。`,
-      "回数の上限は 1 回の呼び出しで 1 回と数える。",
+      "月の利用量は points の地点 1 つを 1 回と数える (points が無ければ 1 回)。1 分あたりの回数の上限は 1 回の呼び出しで 1 回と数える。",
     ].join(""),
     request: {
       body: { content: { "application/json": { schema: StatsRequest } }, required: true },
