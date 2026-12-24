@@ -17,6 +17,7 @@ import {
   type Cell,
   isochrone,
   isochroneLevels,
+  meshCell,
   meshShares,
   type MultiPolygon,
 } from "@queria-io/routes";
@@ -27,6 +28,7 @@ import {
   cellOfCode,
   circle,
   meshSquares,
+  outsideMeshGrid,
   shapeError,
   toMultiPolygon,
   vertices,
@@ -121,6 +123,11 @@ const TILE_WALK_SPEED = 80;
 /** walk_speed に渡せる分速 (m) の範囲 */
 const WALK_SPEED = { min: 40, max: 120 } as const;
 
+/** routes の道路網の対象範囲。範囲外では起点の周囲のタイルを探さない。 */
+const inRoutingArea = ({ lng, lat }: { lng: number; lat: number }) =>
+  lng >= 122 && lng <= 154 && lat >= 20 && lat <= 46;
+const emptyIsochrone = (): MultiPolygon => ({ type: "MultiPolygon", coordinates: [] });
+
 /** 読む経路タイル。徒歩で坂を入れないときは walk_flat */
 const profileOf = (mode: keyof typeof MODES, slope: boolean) =>
   mode === "walk" && !slope ? "walk_flat" : mode;
@@ -161,6 +168,7 @@ const saturationFromQueria = (env: Env): LoadSaturation => {
 export const SATURATION_LIMITS = {
   radius: 5000,
   catchment: 3000,
+  defaultLimit: 10,
   limit: 500,
   meshes: 4000,
   industries: 10,
@@ -321,8 +329,14 @@ export const makeApp = (
     const table = await loadSaturation(c.env)(waitUntilOf(c)).catch(unavailable);
     const found = await table.industries(industry).catch(unavailable);
     const missing = industry.filter((code) => !found.has(code));
-    if (missing.length) reject("not_found", `industry: ${missing.join(",")} の店はありません`);
+    if (missing.length) reject("not_found", `industry: no stores found for ${missing.join(",")}`);
     return { table, industry };
+  };
+
+  const sharesOf = (area: MultiPolygon) => {
+    if (outsideMeshGrid(area)) return [];
+    // 境界をまたぐ範囲では、範囲外のセルだけを除く。
+    return meshShares(area, 250).filter(({ code }) => /^\d{2}[1-7]\d{7}$/.test(code));
   };
 
   const agesIn = async (table: MeshTable, shares: { code: string }[]) => {
@@ -342,7 +356,7 @@ export const makeApp = (
     rowsOf: (codes: string[], withPercentile: boolean) => Promise<MeshRow[]> = table.rows,
     stores?: StoreQuery,
   ) => {
-    const shares = meshShares(area, 250);
+    const shares = sharesOf(area);
     const [rows, points, ages, shops] = await Promise.all([
       rowsOf(
         shares.map((s) => s.code),
@@ -399,12 +413,31 @@ export const makeApp = (
     ]),
   });
 
-  const Point = z
-    .object({
-      latitude: z.number().min(20).max(46),
-      longitude: z.number().min(122).max(154),
-    })
-    .openapi("Point");
+  const Lat = z.number().min(-90).max(90);
+  const Lng = z.number().min(-180).max(180);
+  const Point = z.object({ latitude: Lat, longitude: Lng }).openapi("Point");
+  const decimal = z
+    .string()
+    .regex(/^-?\d+(\.\d+)?$/)
+    .transform(Number);
+  const queryLat = decimal
+    .pipe(Lat)
+    .openapi({ type: "number", minimum: -90, maximum: 90, example: 35.6713 });
+  const queryLng = decimal
+    .pipe(Lng)
+    .openapi({ type: "number", minimum: -180, maximum: 180, example: 139.3952 });
+  const LocalGovernmentCode = z
+    .string()
+    .regex(/^\d{5,6}$/, "Expected 5 or 6 digits")
+    .refine((code) => {
+      if (code.length !== 6) return true;
+      const sum = code
+        .slice(0, 5)
+        .split("")
+        .reduce((total, digit, i) => total + Number(digit) * (6 - i), 0);
+      return Number(code[5]) === (11 - (sum % 11)) % 10;
+    }, "Invalid check digit");
+
   /** 円・メッシュの計算 (src/area.ts・src/saturation.ts) に渡す形 */
   const lngLat = (p: { latitude: number; longitude: number }) => ({
     lng: p.longitude,
@@ -422,7 +455,10 @@ export const makeApp = (
         const asked = v ? [...new Set(v.split(","))] : fallback;
         const unknown = asked.filter((x) => !(STATS as readonly string[]).includes(x));
         if (unknown.length) {
-          ctx.addIssue({ code: "custom", message: `${unknown.join(",")} は指定できません` });
+          ctx.addIssue({
+            code: "custom",
+            message: `Unsupported statistics: ${unknown.join(", ")}`,
+          });
           return z.NEVER;
         }
         return asked as Stat[];
@@ -439,7 +475,7 @@ export const makeApp = (
       properties: z.object({
         center: Point.optional().openapi({ description: "円のときだけ。中心" }),
         radius: z.number().optional().openapi({ description: "円のときだけ。半径 (m)" }),
-        city_code: z.string().optional().openapi({
+        local_government_code: LocalGovernmentCode.optional().openapi({
           description:
             "市区町村のときだけ。geometry はその市区町村の 250m メッシュの四角を並べた MultiPolygon",
         }),
@@ -462,14 +498,14 @@ export const makeApp = (
     500: error("250m メッシュの表を読めない"),
   };
 
-  const STATS_DESCRIPTION = `カンマ区切りで指定する。既定は census。census: 範囲の中の人口・男女・年齢区分・世帯の人員と種類 (令和2年国勢調査の 250m メッシュを重なる面積で按分)。ages: 男女別の 5 歳階級の人口 (代表点が範囲に入る町丁目の合計)。facilities: 範囲の中の施設の件数。meshes: 重なる 250m メッシュごとの割合と値。指定しても 1 回と数える`;
+  const STATS_DESCRIPTION = `カンマ区切りで指定する。既定は census。census: 範囲の中の人口・男女・年齢区分・世帯の人員と種類 (令和2年国勢調査の 250m メッシュを重なる面積で按分)。ages: 男女別の 5 歳階級の人口 (代表点が範囲に入る町丁目の合計)。facilities: 範囲の中の施設の件数。meshes: 重なる 250m メッシュごとの割合と値。地域メッシュの範囲外のセルは含めない。指定しても 1 回と数える`;
 
   /** 渡された範囲の大きさと形を確かめる。受けられなければその理由 */
   const areaError = (area: MultiPolygon) =>
     vertices(area) > AREA_LIMITS.vertices
-      ? `area: 頂点は ${AREA_LIMITS.vertices.toLocaleString()} 個までにしてください`
+      ? `area: use at most ${AREA_LIMITS.vertices.toLocaleString()} vertices`
       : boundingMeshes(area) > AREA_LIMITS.meshes
-        ? `area: 範囲の外接矩形を 250m メッシュ ${AREA_LIMITS.meshes.toLocaleString()} 個 (約 ${Math.round((AREA_LIMITS.meshes * 0.0625) / 10) * 10}km²) までにしてください`
+        ? `area: the bounding box must cover at most ${AREA_LIMITS.meshes.toLocaleString()} 250m meshes (about ${Math.round((AREA_LIMITS.meshes * 0.0625) / 10) * 10} km²)`
         : shapeError(area);
 
   /** 範囲の中の値を Feature にして返す */
@@ -498,8 +534,6 @@ export const makeApp = (
     );
   };
 
-  const Lng = z.number().min(122).max(154);
-  const Lat = z.number().min(20).max(46);
   const Radius = z.number().positive().max(AREA_LIMITS.radiusM);
 
   const statsGetRoute = createRoute({
@@ -512,8 +546,8 @@ export const makeApp = (
     ].join(""),
     request: {
       query: z.object({
-        latitude: z.coerce.number().pipe(Lat).openapi({ example: 35.6713 }),
-        longitude: z.coerce.number().pipe(Lng).openapi({ example: 139.3952 }),
+        latitude: queryLat,
+        longitude: queryLng,
         radius: z.coerce.number().pipe(Radius).openapi({ example: 1000 }),
         stats: statsQuery(["census"], STATS_DESCRIPTION),
       }),
@@ -533,13 +567,9 @@ export const makeApp = (
   });
 
   const Position = z
-    .array(z.number())
-    .min(2)
-    .max(3)
-    .refine(([x, y]) => x >= 122 && x <= 154 && y >= 20 && y <= 46, {
-      message: "経度 122〜154・緯度 20〜46 の範囲で渡してください",
-    })
-    .transform(([x, y]): [number, number] => [x, y]);
+    .tuple([Lng, Lat, z.number().optional()])
+    .transform(([x, y]): [number, number] => [x, y])
+    .openapi({ minItems: 2, maxItems: 3 });
   const Ring = z.array(Position).min(4);
   const bbox = z.union([z.array(z.number()).length(4), z.array(z.number()).length(6)]).optional();
   const Geometry = z.discriminatedUnion("type", [
@@ -605,37 +635,34 @@ export const makeApp = (
       .optional()
       .openapi({ description: "円の中心" }),
     radius: Radius.optional().openapi({ description: "円の半径 (m)" }),
-    city_code: z
-      .string()
-      .regex(/^\d{5}$/, "5 桁の市区町村コードで指定してください")
-      .optional()
-      .openapi({
-        example: "13212",
-        description:
-          "市区町村コード (5 桁の標準地域コード)。中心がその市区町村の町丁目に入る 250m メッシュを範囲にする (境にかかるメッシュは中心のある側にまるごと入れる)。政令指定都市と特別区部 (13100) は区のメッシュを合わせた範囲",
-      }),
+    local_government_code: LocalGovernmentCode.optional().openapi({
+      example: "13212",
+      description:
+        "5 桁の市区町村コードか 6 桁の全国地方公共団体コード。6 桁は検査数字を確認し、応答には入力した文字列をそのまま返す。中心がその市区町村の町丁目に入る 250m メッシュを範囲にする (境にかかるメッシュは中心のある側にまるごと入れる)。政令指定都市と特別区部 (13100) は区のメッシュを合わせた範囲",
+    }),
   });
 
   const Industry = z
     .string()
     .regex(
       /^(\d{2}|\d{4})(,(\d{2}|\d{4}))*$/,
-      "日本標準産業分類の中分類 (2 桁) か細分類 (4 桁) をカンマ区切りで指定してください",
+      "Pass comma-separated 2-digit or 4-digit Japan Standard Industrial Classification codes",
     )
     .transform((v) => v.split(","))
     .refine((codes) => codes.length <= SATURATION_LIMITS.industries, {
-      message: `業種は ${SATURATION_LIMITS.industries} 個までにしてください`,
+      message: `Pass at most ${SATURATION_LIMITS.industries} industry codes`,
     })
     .refine((codes) => new Set(codes).size === codes.length, {
-      message: "同じ業種を 2 回指定しないでください",
+      message: "Pass each industry code only once",
     })
     .refine((codes) => !codes.some((c) => c.length === 4 && codes.includes(c.slice(0, 2))), {
-      message: "中分類とその中の細分類を一緒に指定しないでください (店を 2 回数えるため)",
+      message:
+        "Combining a 2-digit industry code with one of its 4-digit codes would count stores twice",
     })
     .openapi({
       type: "string",
       example: "7671,7691,7611",
-      description: `カンマ区切りで ${SATURATION_LIMITS.industries} 個まで。複数の業種は、店を合わせて 1 つの競合として数える (喫茶店 7671・ハンバーガー店 7691・食堂, レストラン 7611 など)。日本標準産業分類の中分類 (2 桁) か細分類 (4 桁、平成25年改定)。例: 58 飲食料品小売業、76 飲食店、7671 喫茶店、5891 コンビニエンスストア、7841 一般公衆浴場業、8231 学習塾、83 医療業、85 社会保険・社会福祉・介護事業。細分類は店名や台帳の業種から決まる店だけを数えるので、中分類より少なく数える`,
+      description: `業種ごとに全国の店舗数を読み、合算するため、カンマ区切りで ${SATURATION_LIMITS.industries} 個まで。複数の業種は、店を合わせて 1 つの競合として数える (喫茶店 7671・ハンバーガー店 7691・食堂, レストラン 7611 など)。日本標準産業分類の中分類 (2 桁) か細分類 (4 桁、平成25年改定)。例: 58 飲食料品小売業、76 飲食店、7671 喫茶店、5891 コンビニエンスストア、7841 一般公衆浴場業、8231 学習塾、83 医療業、85 社会保険・社会福祉・介護事業。細分類は店名や台帳の業種から決まる店だけを数えるので、中分類より少なく数える`,
     });
 
   const StatsRequest = AreaRequest.extend({
@@ -648,7 +675,7 @@ export const makeApp = (
       .max(POINTS_LIMITS.points)
       .optional()
       .openapi({
-        description: `地点 (${POINTS_LIMITS.points} 地点まで)。それぞれに radius の円か isochrone の到達圏を取り、地点ごとの値を並べて返す`,
+        description: `地点 (${POINTS_LIMITS.points} 地点まで)。地点ごとに範囲を作って順に集計するため、1 回の計算量を抑える。各地点に radius の円か isochrone の到達圏を取り、地点ごとの値を並べて返す`,
       }),
     isochrone: IsochroneArea.optional().openapi({
       description: "points と一緒に渡す。各地点の到達圏の条件",
@@ -677,7 +704,7 @@ export const makeApp = (
         properties: {
           center?: { latitude: number; longitude: number };
           radius?: number;
-          city_code?: string;
+          local_government_code?: string;
         };
       }
     | { error: string; notFound?: boolean };
@@ -685,39 +712,42 @@ export const makeApp = (
   /** 渡された範囲 (多角形・円・市区町村のどれか 1 つ) を MultiPolygon にする */
   const areaOf = async (
     env: Env,
-    { area, center, radius, city_code }: z.infer<typeof AreaRequest>,
+    { area, center, radius, local_government_code }: z.infer<typeof AreaRequest>,
     waitUntil?: (p: Promise<unknown>) => void,
   ): Promise<AreaFound> => {
-    const given = [
-      area !== undefined,
-      center !== undefined || radius !== undefined,
-      city_code !== undefined,
-    ];
-    if (given.filter(Boolean).length !== 1 || (given[1] && (!center || radius === undefined)))
-      return { error: "area、center と radius、city_code のどれか 1 つを渡してください" };
-    if (center && radius !== undefined)
+    const invalidArea = {
+      error: "Pass exactly one of area, center with radius, or local_government_code",
+    };
+    if (center || radius !== undefined) {
+      if (!center || radius === undefined || area || local_government_code) return invalidArea;
       return {
         polygon: circle(center.longitude, center.latitude, radius),
         properties: { center, radius },
       };
+    }
     if (area) {
+      if (local_government_code) return invalidArea;
       const polygon = toMultiPolygon(area);
       const reason = areaError(polygon);
       return reason ? { error: reason } : { polygon, properties: {} };
     }
+    if (!local_government_code) return invalidArea;
     const table = await loadStats(env, waitUntil).catch(unavailable);
     if (!table.cityMeshes) throw new Unavailable("cannot read the city mesh table");
-    const codes = await table.cityMeshes(city_code!).catch(unavailable);
+    const codes = await table.cityMeshes(local_government_code.slice(0, 5)).catch(unavailable);
     if (!codes.length)
-      return { error: `city_code: ${city_code} の 250m メッシュはありません`, notFound: true };
+      return {
+        error: `local_government_code: no 250m meshes found for ${local_government_code}`,
+        notFound: true,
+      };
     if (codes.length > AREA_LIMITS.meshes)
       return {
-        error: `city_code: 250m メッシュ ${AREA_LIMITS.meshes.toLocaleString()} 個までの市区町村にしてください (${city_code} は ${codes.length.toLocaleString()} 個)`,
+        error: `local_government_code: choose a municipality with at most ${AREA_LIMITS.meshes.toLocaleString()} 250m meshes (${local_government_code} has ${codes.length.toLocaleString()})`,
       };
     return {
       polygon: meshSquares(codes),
       cells: codes.map(cellOfCode),
-      properties: { city_code: city_code! },
+      properties: { local_government_code },
     };
   };
 
@@ -759,11 +789,11 @@ export const makeApp = (
     path: "/v1/stats",
     summary: "多角形・円・市区町村・複数地点の人口・施設",
     description: [
-      "次のどれかで渡す。area: 多角形 (手で描いた範囲、到達圏の geometry など) の中の値。center と radius: 円の中の値。city_code: 市区町村の中の値。",
+      "次のどれかで渡す。area: 多角形 (手で描いた範囲、到達圏の geometry など) の中の値。center と radius: 円の中の値。local_government_code: 市区町村の中の値。",
       "市区町村は、中心がその市区町村に入る 250m メッシュを丸ごと数える (按分しない)。人口は公表値と 1% ほど違うことがある。",
       `points と radius か isochrone: 地点 (${POINTS_LIMITS.points} 地点まで) のそれぞれに同じ条件の円か到達圏を取り、地点ごとの値を並べた FeatureCollection を返す (候補地の比較)。どの値をどれだけ重く見るかは使う側で決める。`,
-      `多角形は外接矩形が 250m メッシュ ${AREA_LIMITS.meshes.toLocaleString()} 個 (約 ${Math.round((AREA_LIMITS.meshes * 0.0625) / 10) * 10}km²) まで、頂点は ${AREA_LIMITS.vertices.toLocaleString()} 個まで。`,
-      `到達圏は、地点ごとの (分数 ÷ 分数の上限)² の合計を徒歩 ${POINTS_LIMITS.walk}、車 ${POINTS_LIMITS.car} までにする (車 ${MODES.car.maxMinutes} 分なら ${POINTS_LIMITS.car} 地点、${MODES.car.maxMinutes / 2} 分なら ${POINTS_LIMITS.car * 4} 地点)。道に寄せられない地点は範囲が空で、値は 0 になる。`,
+      `車 30 分の到達圏と同程度の読み込み量に抑えるため、市区町村に含まれる範囲と多角形の外接矩形はそれぞれ 250m メッシュ ${AREA_LIMITS.meshes.toLocaleString()} 個 (約 ${Math.round((AREA_LIMITS.meshes * 0.0625) / 10) * 10}km²) まで。辺の交差を検査するため、頂点は ${AREA_LIMITS.vertices.toLocaleString()} 個まで。`,
+      `到達圏の計算時間とメモリは分数の 2 乗にほぼ比例するため、地点ごとの (分数 ÷ 分数の上限)² の合計を徒歩 ${POINTS_LIMITS.walk}、車 ${POINTS_LIMITS.car} までにする (車 ${MODES.car.maxMinutes} 分なら ${POINTS_LIMITS.car} 地点、${MODES.car.maxMinutes / 2} 分なら ${POINTS_LIMITS.car * 4} 地点)。道路網の対象外の地点や道に寄せられない地点は範囲が空で、値は 0 になる。`,
       "回数の上限は 1 回の呼び出しで 1 回と数える。",
     ].join(""),
     request: {
@@ -801,6 +831,8 @@ export const makeApp = (
     const around = async (): Promise<{ around: Around; version?: string }> => {
       if ("radius" in shape)
         return { around: ({ lng, lat }, use) => use(circle(lng, lat, shape.radius)) };
+      if (!points.some((point) => inRoutingArea(lngLat(point))))
+        return { around: (_, use) => use(emptyIsochrone()) };
       const { mode, minutes, direction, slope, walk_speed } = shape.isochrone;
       const loaded = await load(c.env, waitUntilOf(c)).catch((e: unknown) => {
         throw new Unavailable("cannot read the route tiles", { cause: e });
@@ -808,8 +840,9 @@ export const makeApp = (
       const tileMinutes = minutes * scaleOf(mode, walk_speed);
       return {
         version: loaded.version,
-        around: (center, use) =>
-          budget(
+        around: (center, use) => {
+          if (!inRoutingArea(center)) return use(emptyIsochrone());
+          return budget(
             memoryOf(mode, tileMinutes),
             async () =>
               use(
@@ -821,7 +854,8 @@ export const makeApp = (
                 }),
               ),
             waitUntilOf(c),
-          ),
+          );
+        },
       };
     };
     const { around: aroundOf, version } = await around();
@@ -861,7 +895,7 @@ export const makeApp = (
   };
 
   const COMBINATIONS =
-    "area、center と radius、city_code、points と radius、points と isochrone のどれか 1 つの組で渡してください";
+    "Pass exactly one of area, center with radius, local_government_code, points with radius, or points with isochrone";
 
   app.openapi(statsPostRoute, async (c) => {
     const { stats, points, isochrone: iso, geometry, industry, ...input } = c.req.valid("json");
@@ -876,13 +910,13 @@ export const makeApp = (
           : bad(c, found.error);
       return statsFeature(c, found.polygon, stats, found.properties, "no-store", industry);
     }
-    const { area, center, radius, city_code } = input;
-    if (area || center || city_code || (radius === undefined) === (iso === undefined))
+    const { area, center, radius, local_government_code } = input;
+    if (area || center || local_government_code || (radius === undefined) === (iso === undefined))
       return bad(c, COMBINATIONS);
     if (stats.includes("meshes"))
       return bad(
         c,
-        "stats: points のときは meshes を指定できません。地図に塗るときは地点ごとに呼んでください",
+        "stats: meshes cannot be used with points. Request each area separately to get its meshes",
       );
     if (radius !== undefined) return pointsStats(c, points, { radius }, stats, geometry, industry);
     if (!iso) return bad(c, COMBINATIONS);
@@ -891,13 +925,13 @@ export const makeApp = (
     if (iso.minutes * scale > maxMinutes)
       return bad(
         c,
-        `isochrone.minutes: ${iso.mode} は ${Math.floor((maxMinutes / scale) * 10) / 10} 分までです`,
+        `isochrone.minutes: use at most ${Math.floor((maxMinutes / scale) * 10) / 10} minutes for mode ${iso.mode}`,
       );
     const share = ((iso.minutes * scale) / maxMinutes) ** 2;
     if (points.length * share > POINTS_LIMITS[iso.mode])
       return bad(
         c,
-        `points: ${iso.mode} ${iso.minutes} 分の到達圏は ${Math.floor(POINTS_LIMITS[iso.mode] / share)} 地点までにしてください`,
+        `points: pass at most ${Math.floor(POINTS_LIMITS[iso.mode] / share)} points for ${iso.minutes}-minute isochrones in ${iso.mode} mode`,
       );
     return pointsStats(c, points, { isochrone: iso }, stats, geometry, industry);
   });
@@ -949,13 +983,14 @@ export const makeApp = (
       "地点の周りの人口などが目標の値に届く、最小の分数 (到達圏) か半径 (円) を返す。",
       "値は stats の census と同じく 250m メッシュを重なる面積で按分した合計で、範囲を広げても減らない。",
       `徒歩・車は 1 分刻みで、上限は到達圏と同じ (徒歩 ${MODES.walk.maxMinutes} 分、車 ${MODES.car.maxMinutes} 分)。円は ${RADIUS_STEP}m 刻みで ${AREA_LIMITS.radiusM.toLocaleString()}m まで。`,
+      "道路網の対象外の地点や道に寄せられない地点では、空の到達圏と reached: false を返す。",
       "到達圏の分数は、上限の分数で 1 回探索した結果から輪郭を引き直して比べるので、同じ分数の routes.queria.io の /v1/isochrone と格子の間隔ほどずれることがある。",
       "回数の上限は 1 回の呼び出しで 1 回と数える。",
     ].join(""),
     request: {
       query: z.object({
-        latitude: z.coerce.number().pipe(Lat).openapi({ example: 35.6713 }),
-        longitude: z.coerce.number().pipe(Lng).openapi({ example: 139.3952 }),
+        latitude: queryLat,
+        longitude: queryLng,
         target: z.enum(CENSUS_KEYS).default("population").openapi({
           description:
             "目標にする census の値の名前 (population・households・population_65_over など)。既定は population",
@@ -1020,7 +1055,7 @@ export const makeApp = (
     ): Promise<Found | undefined> => {
       const rowsOf = cachedRows(table, asked.includes("meshes"));
       const valueAt = async (step: number) => {
-        const shares = meshShares(areaAt(step), 250);
+        const shares = sharesOf(areaAt(step));
         const rows = await rowsOf(shares.map((s) => s.code)).catch(unavailable);
         return censusOf(shares, rows)[target];
       };
@@ -1072,6 +1107,14 @@ export const makeApp = (
           true,
         );
       const maxMinutes = MODES[mode].maxMinutes;
+      if (!inRoutingArea({ lng: longitude, lat: latitude })) {
+        const area = emptyIsochrone();
+        return {
+          area,
+          max: Math.floor(maxMinutes / scaleOf(mode, walk_speed)),
+          stats: await statsIn(c.env, table, area, asked),
+        };
+      }
       const first = await isochroneStage(mode, maxMinutes / 4, 0, false);
       // 1 段目の上限までは届かないと分かっているので、2 段目はその先から探す
       return (
@@ -1086,7 +1129,7 @@ export const makeApp = (
     };
     const result = await run();
     // 最後の段 (last) は届かなくても範囲を返すので、ここには来ない
-    if (!result) throw new Error("範囲を決められませんでした");
+    if (!result) throw new Error("Could not determine the threshold area");
     const { area, step, max, stats: found } = result;
     return c.json(
       {
@@ -1126,12 +1169,13 @@ export const makeApp = (
       latitude: z.number().openapi({ description: "メッシュの中心の緯度" }),
       longitude: z.number().openapi({ description: "メッシュの中心の経度" }),
       demand: z.number().int().openapi({
-        description: "メッシュの中心から catchment_m 以内に中心がある 250m メッシュの需要の合計",
+        description:
+          "メッシュの中心から catchment_radius 以内に中心がある 250m メッシュの需要の合計",
       }),
       stores: z
         .number()
         .int()
-        .openapi({ description: "メッシュの中心から catchment_m 以内にある、業種の店の数" }),
+        .openapi({ description: "メッシュの中心から catchment_radius 以内にある、業種の店の数" }),
       per_store: z
         .number()
         .int()
@@ -1156,9 +1200,9 @@ export const makeApp = (
       demand: z.enum(DEMANDS),
       center: z.object({ latitude: z.number(), longitude: z.number() }).optional(),
       radius: z.number().optional(),
-      city_code: z.string().optional(),
+      local_government_code: LocalGovernmentCode.optional(),
       bbox: z.array(z.number()).length(4).optional(),
-      catchment_m: z.number().int(),
+      catchment_radius: z.number().int(),
       min_demand: z.number().int(),
       national: z
         .object({
@@ -1180,9 +1224,10 @@ export const makeApp = (
     })
     .openapi("Saturation");
 
-  const Catchment = z.number().int().min(250).max(SATURATION_LIMITS.catchment).openapi({
-    description: "客が来る範囲とみなす、メッシュの中心からの直線距離 (m)。既定は 1000",
-  });
+  const catchmentSchema = (number: z.ZodNumber) =>
+    number.int().min(250).max(SATURATION_LIMITS.catchment).openapi({
+      description: "客が来る範囲とみなす、メッシュの中心からの直線距離 (m)。既定は 1000",
+    });
   const Demand = z.enum(DEMANDS).openapi({
     description:
       "需要に使う国勢調査 (令和2年) の値。既定は population。population: 人口、population_under_15・population_15_64・population_65_over: 年齢区分の人口、households: 世帯数。年齢区分は秘匿のメッシュを含まない",
@@ -1192,12 +1237,14 @@ export const makeApp = (
     .int()
     .min(0)
     .openapi({ description: "需要がこれより少ないメッシュは外す。既定は 500" });
-  const Limit = z
-    .number()
-    .int()
-    .min(1)
-    .max(SATURATION_LIMITS.limit)
-    .openapi({ description: "既定は 50" });
+  const limitSchema = (number: z.ZodNumber) =>
+    number
+      .int()
+      .min(1)
+      .max(SATURATION_LIMITS.limit)
+      .openapi({
+        description: `既定は ${SATURATION_LIMITS.defaultLimit} 件。地図の表示範囲を一度に塗れるよう、上位 ${SATURATION_LIMITS.limit} 件まで返す`,
+      });
 
   const saturationResponses = {
     200: {
@@ -1214,15 +1261,15 @@ export const makeApp = (
 
   const SATURATION_DESCRIPTION = [
     "範囲の中に中心がある 250m メッシュを、需要に対して業種の店・施設が少ない順 (飽和度の低い順) に並べる。店に限らず、医療・介護・教育などの施設も業種で選べる。",
-    "メッシュごとに、中心から catchment_m 以内の需要 (国勢調査の人口・年齢区分・世帯数) と業種の店の数を数え、もう 1 店出したときの 1 店あたりの需要 (需要 ÷ (店の数 + 1)) の大きい順に返す。",
+    "メッシュごとに、中心から catchment_radius 以内の需要 (国勢調査の人口・年齢区分・世帯数) と業種の店の数を数え、もう 1 店出したときの 1 店あたりの需要 (需要 ÷ (店の数 + 1)) の大きい順に返す。",
     "客も店も範囲と市区町村の境を越えて数える。需要は住む人だけで、通勤・通学の人や駅の乗降客は入らない。",
     "店は Queria の poi (自治体の台帳・公的な施設一覧・公式の店舗一覧・Overture Maps を突き合わせたもの) の閉店を除いた店舗・施設。",
-    `並べるメッシュは ${SATURATION_LIMITS.meshes.toLocaleString()} 個、catchment_m は ${SATURATION_LIMITS.catchment.toLocaleString()} まで。`,
+    `各商圏の需要と店のデータをメモリに収めるため、並べるメッシュは ${SATURATION_LIMITS.meshes.toLocaleString()} 個、catchment_radius は ${SATURATION_LIMITS.catchment.toLocaleString()} まで。`,
   ].join("");
 
   type SaturationQuery = {
     industry: string[];
-    catchment_m: number;
+    catchment_radius: number;
     demand: (typeof DEMANDS)[number];
     min_demand: number;
     limit: number;
@@ -1239,7 +1286,7 @@ export const makeApp = (
     const table = await loadSaturation(c.env)(waitUntilOf(c)).catch(unavailable);
     const found = await table.industries(q.industry).catch(unavailable);
     const missing = q.industry.filter((code) => !found.has(code));
-    if (missing.length) return notFound(c, `industry: ${missing.join(",")} の店はありません`);
+    if (missing.length) return notFound(c, `industry: no stores found for ${missing.join(", ")}`);
     const industries = q.industry.flatMap((code) => found.get(code) ?? []);
     // 全国の需要はどの業種の行も同じ。店は業種の合計
     const national = {
@@ -1279,7 +1326,7 @@ export const makeApp = (
     properties: {
       center?: { latitude: number; longitude: number };
       radius?: number;
-      city_code?: string;
+      local_government_code?: string;
       bbox?: [number, number, number, number];
     },
     cacheControl: string,
@@ -1287,12 +1334,12 @@ export const makeApp = (
     if (targets.length > SATURATION_LIMITS.meshes)
       return bad(
         c,
-        `area: 並べる 250m メッシュを ${SATURATION_LIMITS.meshes.toLocaleString()} 個 (約 ${SATURATION_LIMITS.meshes * 0.0625}km²) までにしてください (いまは ${targets.length.toLocaleString()} 個)`,
+        `area: select at most ${SATURATION_LIMITS.meshes.toLocaleString()} 250m meshes (about ${SATURATION_LIMITS.meshes * 0.0625} km²). The area contains ${targets.length.toLocaleString()} meshes`,
       );
-    const read = await readSaturation(c, q, catchmentCodes(targets, q.catchment_m));
+    const read = await readSaturation(c, q, catchmentCodes(targets, q.catchment_radius));
     const { head, nationalPerStore, demand, stores, source } = read;
     const ranked = rankSaturation(
-      { targets, catchment: q.catchment_m, minDemand: q.min_demand, nationalPerStore },
+      { targets, catchment: q.catchment_radius, minDemand: q.min_demand, nationalPerStore },
       demand,
       stores,
     );
@@ -1300,7 +1347,7 @@ export const makeApp = (
       {
         ...head,
         ...properties,
-        catchment_m: q.catchment_m,
+        catchment_radius: q.catchment_radius,
         min_demand: q.min_demand,
         national: read.national,
         total: ranked.length,
@@ -1314,11 +1361,11 @@ export const makeApp = (
 
   const Bbox = z
     .string()
-    .transform((v) => v.split(",").map((x) => (x.trim() === "" ? Number.NaN : Number(x))))
+    .transform((v) => v.split(","))
     .pipe(
       z
-        .tuple([Lng, Lat, Lng, Lat])
-        .refine(([w, s, e, n]) => w < e && s < n, "bbox: 西端 < 東端、南端 < 北端にしてください"),
+        .tuple([queryLng, queryLat, queryLng, queryLat])
+        .refine(([w, s, e, n]) => w < e && s < n, "bbox needs west < east and south < north"),
     );
 
   const saturationGetRoute = createRoute({
@@ -1328,8 +1375,8 @@ export const makeApp = (
     description: `範囲は、地点から radius (${SATURATION_LIMITS.radius.toLocaleString()}m まで) の円か、bbox (地図の表示範囲など) のどちらかで渡す。メッシュの値は範囲に左右されないので、範囲はどのメッシュを返すかだけを決める。多角形や市区町村コードで範囲を渡すときは POST で呼ぶ。${SATURATION_DESCRIPTION}`,
     request: {
       query: z.object({
-        latitude: z.coerce.number().pipe(Lat).optional().openapi({ example: 35.6713 }),
-        longitude: z.coerce.number().pipe(Lng).optional().openapi({ example: 139.3952 }),
+        latitude: queryLat.optional(),
+        longitude: queryLng.optional(),
         radius: z.coerce
           .number()
           .int()
@@ -1343,10 +1390,10 @@ export const makeApp = (
             "範囲 (西端の経度,南端の緯度,東端の経度,北端の緯度。GeoJSON の bbox と同じ順)。地図の表示範囲のメッシュを塗るときに使う。latitude・longitude とは一緒に使えない",
         }),
         industry: Industry,
-        catchment_m: z.coerce.number().pipe(Catchment).default(1000),
+        catchment_radius: catchmentSchema(z.coerce.number()).default(1000),
         demand: Demand.default("population"),
         min_demand: z.coerce.number().pipe(MinDemand).default(500),
-        limit: z.coerce.number().pipe(Limit).default(50),
+        limit: limitSchema(z.coerce.number()).default(SATURATION_LIMITS.defaultLimit),
       }),
     },
     responses: saturationResponses,
@@ -1372,6 +1419,15 @@ export const makeApp = (
           ],
         ],
       };
+      // 両端のセルを除いても上限を超える場合は、全セルを列挙する前に断る。
+      const cell = meshCell(250);
+      const interior = (lo: number, hi: number, size: number) =>
+        Math.max(0, Math.floor(hi / size) - Math.floor(lo / size) - 1);
+      if (interior(w, e, cell.lng) * interior(s, n, cell.lat) > SATURATION_LIMITS.meshes)
+        return bad(
+          c,
+          `bbox: select at most ${SATURATION_LIMITS.meshes.toLocaleString()} 250m meshes`,
+        );
       return saturationIn(c, cellsInside(box), q, { bbox }, "private, max-age=3600");
     }
     if (latitude === undefined || longitude === undefined)
@@ -1453,13 +1509,13 @@ export const makeApp = (
       .max(SATURATION_LIMITS.points)
       .optional()
       .openapi({
-        description: `地点 (${SATURATION_LIMITS.points.toLocaleString()} 地点まで。町丁目の中心など)。メッシュを並べる代わりに、地点ごとに同じ値を求めて points と同じ順に返す。area・center・radius・city_code とは一緒に渡せない。limit は使わない`,
+        description: `地点 (${SATURATION_LIMITS.points.toLocaleString()} 地点まで。町丁目の中心など)。地点ごとに商圏を集計するため、対象の数を範囲指定時のメッシュ数と同じ上限にする。メッシュを並べる代わりに、地点ごとに同じ値を求めて points と同じ順に返す。area・center・radius・local_government_code とは一緒に渡せない。limit は使わない`,
       }),
     industry: Industry,
-    catchment_m: Catchment.default(1000),
+    catchment_radius: catchmentSchema(z.number()).default(1000),
     demand: Demand.default("population"),
     min_demand: MinDemand.default(500),
-    limit: Limit.default(50),
+    limit: limitSchema(z.number()).default(SATURATION_LIMITS.defaultLimit),
   }).openapi("SaturationRequest");
 
   const SaturationPoint = SaturationMesh.omit({ mesh_code: true, latitude: true, longitude: true })
@@ -1488,7 +1544,7 @@ export const makeApp = (
         .openapi({ description: "地点ごとの値。geometry は地点の Point。points と同じ順" }),
       industries: Saturation.shape.industries,
       demand: Saturation.shape.demand,
-      catchment_m: Saturation.shape.catchment_m,
+      catchment_radius: Saturation.shape.catchment_radius,
       min_demand: Saturation.shape.min_demand,
       national: Saturation.shape.national,
       source: Source,
@@ -1499,7 +1555,7 @@ export const makeApp = (
     method: "post",
     path: "/v1/saturation",
     summary: "飽和度: 需要に対して店・施設が少ない地域 (多角形・円・市区町村・地点)",
-    description: `範囲は POST /v1/stats と同じく、area の多角形 (到達圏の geometry など)、center と radius の円、city_code の市区町村のどれか 1 つで渡す。${SATURATION_DESCRIPTION}範囲の代わりに points を渡すと、メッシュの中心の代わりに地点 (町丁目の中心など) で同じ値 (地点から catchment_m 以内の需要 ÷ (店の数 + 1)) を求め、points と同じ順の FeatureCollection で返す。地点の商圏が重なる 250m メッシュは合わせて ${SATURATION_LIMITS.reads.toLocaleString()} 個まで。回数の上限は 1 回の呼び出しで 1 回と数える。`,
+    description: `範囲は POST /v1/stats と同じく、area の多角形 (到達圏の geometry など)、center と radius の円、local_government_code の市区町村のどれか 1 つで渡す。${SATURATION_DESCRIPTION}範囲の代わりに points を渡すと、メッシュの中心の代わりに地点 (町丁目の中心など) で同じ値 (地点から catchment_radius 以内の需要 ÷ (店の数 + 1)) を求め、points と同じ順の FeatureCollection で返す。範囲指定時と同程度の読み込み量に抑えるため、地点の商圏が重なる 250m メッシュは合わせて ${SATURATION_LIMITS.reads.toLocaleString()} 個まで。回数の上限は 1 回の呼び出しで 1 回と数える。`,
     request: {
       body: { content: { "application/json": { schema: SaturationRequest } }, required: true },
     },
@@ -1521,7 +1577,7 @@ export const makeApp = (
     points: z.infer<typeof StatsPoint>[],
     q: Omit<SaturationQuery, "limit">,
   ) => {
-    const codes = pointCodes(points.map(lngLat), q.catchment_m);
+    const codes = pointCodes(points.map(lngLat), q.catchment_radius);
     if (codes.length > SATURATION_LIMITS.reads)
       return bad(
         c,
@@ -1531,7 +1587,7 @@ export const makeApp = (
     const { head, nationalPerStore, demand, stores, source } = read;
     const values = saturationAt(
       points.map(lngLat),
-      { catchment: q.catchment_m, minDemand: q.min_demand, nationalPerStore },
+      { catchment: q.catchment_radius, minDemand: q.min_demand, nationalPerStore },
       demand,
       stores,
     );
@@ -1547,7 +1603,7 @@ export const makeApp = (
           properties: { ...(id !== undefined && { id }), ...values[i] },
         })),
         ...head,
-        catchment_m: q.catchment_m,
+        catchment_radius: q.catchment_radius,
         min_demand: q.min_demand,
         national: read.national,
         source,
@@ -1558,13 +1614,21 @@ export const makeApp = (
   };
 
   app.openapi(saturationPostRoute, async (c) => {
-    const { area, center, radius, city_code, points, limit, ...q } = c.req.valid("json");
+    const { area, center, radius, local_government_code, points, limit, ...q } =
+      c.req.valid("json");
     if (points) {
-      if (area || center || radius !== undefined || city_code)
-        return bad(c, "points: pass points alone, without area, center, radius or city_code");
+      if (area || center || radius !== undefined || local_government_code)
+        return bad(
+          c,
+          "points: pass points alone, without area, center, radius or local_government_code",
+        );
       return saturationOfPoints(c, points, q);
     }
-    const found = await areaOf(c.env, { area, center, radius, city_code }, waitUntilOf(c));
+    const found = await areaOf(
+      c.env,
+      { area, center, radius, local_government_code },
+      waitUntilOf(c),
+    );
     if ("error" in found) return found.notFound ? notFound(c, found.error) : bad(c, found.error);
     // 市区町村はそのメッシュを、円と多角形は中心が範囲に入るメッシュを並べる
     const targets = found.cells ?? cellsInside(found.polygon);

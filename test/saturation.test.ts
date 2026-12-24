@@ -1,7 +1,14 @@
 import { meshCell, meshCode } from "@queria-io/routes";
 import { describe, expect, it } from "vitest";
 
-import { cellsWithin, rankSaturation, saturationAt } from "../src/saturation";
+import {
+  cellsInside,
+  cellsWithin,
+  pointCodes,
+  rankSaturation,
+  saturationAt,
+} from "../src/saturation";
+import { circle } from "../src/area";
 import { saturationTable } from "./fixture";
 import { makeApp } from "../src/index";
 
@@ -21,6 +28,14 @@ const codeAt = (i: number, j: number) => {
 };
 
 describe("cellsWithin", () => {
+  it("excludes out-of-grid cells from both targets and catchments", () => {
+    expect(cellsWithin({ lng: 0, lat: 35 }, 500)).toEqual([]);
+    expect(cellsInside(circle(0, 35, 500))).toEqual([]);
+    const codes = pointCodes([{ lng: 110, lat: 35 }], 500);
+    expect(codes.length).toBeGreaterThan(0);
+    for (const code of codes) expect(code).toMatch(/^5210\d{6}$/);
+  });
+
   it("keeps the meshes whose centers are within the radius", () => {
     expect(cellsWithin(at(0, 0), 100)).toHaveLength(1);
     // 東西 281m・南北 231m 隣のメッシュまで入る
@@ -151,6 +166,38 @@ const env = { DATASET: "queria/routing", STATS_DATASET: "queria/area_profile" };
 const get = (query: string) => app.request(`/v1/saturation?${query}`, {}, env);
 
 describe("GET /v1/saturation", () => {
+  it("checks the mesh count before expanding a large bbox and handles the poles", async () => {
+    const large = await get("bbox=-180,-90,180,90&industry=58");
+    expect(large.status).toBe(400);
+    expect(await large.json()).toMatchObject({
+      error: { code: "invalid_request", message: "bbox: select at most 4,000 250m meshes" },
+    });
+    const res = await get("latitude=90&longitude=-180&industry=58");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ meshes: [] });
+  });
+
+  it("returns ten meshes by default and accepts up to 500 for maps", async () => {
+    const mapApp = makeApp(
+      async () => {
+        throw new Error("unused");
+      },
+      undefined,
+      () => async () => ({
+        ...table,
+        demand: async (codes) => new Map(codes.map((code) => [code, 1000])),
+      }),
+    );
+    const path = `/v1/saturation?latitude=${CENTER.lat}&longitude=${CENTER.lng}&industry=58&radius=800`;
+    const res = await mapApp.request(path, {}, env);
+    expect(await res.json()).toMatchObject({ meshes: expect.objectContaining({ length: 10 }) });
+    const full = await mapApp.request(path + "&limit=500", {}, env);
+    expect(await full.json()).toMatchObject({
+      meshes: expect.arrayContaining([expect.objectContaining({ rank: 11 })]),
+    });
+    expect((await mapApp.request(path + "&limit=501", {}, env)).status).toBe(400);
+  });
+
   it("returns the ranked meshes with the national value", async () => {
     const res = await get(`latitude=${CENTER.lat}&longitude=${CENTER.lng}&industry=58`);
     const body = (await res.json()) as Record<string, unknown>;
@@ -160,7 +207,7 @@ describe("GET /v1/saturation", () => {
       industries: [{ code: "58", name: "飲食料品小売業" }],
       demand: "population",
       radius: 2000,
-      catchment_m: 1000,
+      catchment_radius: 1000,
       national: { demand: 120_000, stores: 300, per_store: 400 },
       total: 1,
       meshes: [
@@ -211,9 +258,9 @@ describe("GET /v1/saturation", () => {
     ).toBe(400);
   });
 
-  it("reads the stores in the meshes just outside radius + catchment_m", async () => {
+  it("reads the stores in the meshes just outside radius + catchment_radius", async () => {
     // (1, 1) のメッシュの北東の隅の店は、隣の (2, 2) のメッシュにある。(2, 2) の中心は地点から 727m で、
-    // radius + catchment_m (650m) より外でも、店は (1, 1) の中心から 182m なので数える
+    // radius + catchment_radius (650m) より外でも、店は (1, 1) の中心から 182m なので数える
     const corner = {
       lng: (Math.floor(CENTER.lng / cell.lng) + 2) * cell.lng + 1e-7,
       lat: (Math.floor(CENTER.lat / cell.lat) + 2) * cell.lat + 1e-7,
@@ -235,7 +282,7 @@ describe("GET /v1/saturation", () => {
     );
     const { lng, lat } = at(0, 0);
     const res = await edge.request(
-      `/v1/saturation?latitude=${lat}&longitude=${lng}&industry=58&radius=400&catchment_m=250&min_demand=0`,
+      `/v1/saturation?latitude=${lat}&longitude=${lng}&industry=58&radius=400&catchment_radius=250&min_demand=0`,
       {},
       env,
     );
@@ -319,15 +366,29 @@ describe("POST /v1/saturation", () => {
   });
 
   it("takes a city code and ranks its meshes", async () => {
-    const res = await post({ city_code: "13212", industry: "58" });
-    expect(await res.json()).toMatchObject({ city_code: "13212", ...ranked });
-    expect((await post({ city_code: "99999", industry: "58" })).status).toBe(404);
+    const res = await post({ local_government_code: "13212", industry: "58" });
+    expect(await res.json()).toMatchObject({ local_government_code: "13212", ...ranked });
+    const checked = await post({
+      local_government_code: "132128",
+      industry: "58",
+      catchment_radius: 800,
+    });
+    expect(await checked.json()).toMatchObject({
+      local_government_code: "132128",
+      catchment_radius: 800,
+      ...ranked,
+    });
+    const invalid = await post({ local_government_code: "132129", industry: "58" });
+    expect(invalid.status).toBe(400);
+    expect(await invalid.json()).toMatchObject({ error: { code: "invalid_request" } });
+    expect((await post({ local_government_code: "99999", industry: "58" })).status).toBe(404);
   });
 
   it("takes exactly one area", async () => {
     expect((await post({ industry: "58" })).status).toBe(400);
     expect(
-      (await post({ city_code: "13212", center: AT, radius: 500, industry: "58" })).status,
+      (await post({ local_government_code: "13212", center: AT, radius: 500, industry: "58" }))
+        .status,
     ).toBe(400);
     // 10km の円は 250m メッシュが 4,000 個を超える
     expect((await post({ center: AT, radius: 10_000, industry: "58" })).status).toBe(400);
@@ -349,7 +410,11 @@ describe("POST /v1/saturation", () => {
       type: string;
       features: { geometry: unknown; properties: Record<string, unknown> }[];
     };
-    expect(body).toMatchObject({ type: "FeatureCollection", catchment_m: 1000, min_demand: 500 });
+    expect(body).toMatchObject({
+      type: "FeatureCollection",
+      catchment_radius: 1000,
+      min_demand: 500,
+    });
     expect(body.features.map((f) => f.properties)).toEqual([
       expect.objectContaining({ id: "far", rank: null, demand: 0, stores: 0 }),
       expect.objectContaining({ id: "center", rank: 1, demand: 1200, stores: 1 }),
@@ -363,13 +428,17 @@ describe("POST /v1/saturation", () => {
   it("takes points alone and within the meshes it may read", async () => {
     const points = [AT];
     expect((await post({ points, center: AT, radius: 500, industry: "58" })).status).toBe(400);
-    expect((await post({ points, city_code: "13212", industry: "58" })).status).toBe(400);
+    expect((await post({ points, local_government_code: "13212", industry: "58" })).status).toBe(
+      400,
+    );
     // 100 points about 5km apart: their 3km catchments cover more than 8,000 meshes
     const spread = Array.from({ length: 100 }, (_, i) => ({
       latitude: CENTER.lat + Math.floor(i / 10) * 0.05,
       longitude: CENTER.lng + (i % 10) * 0.05,
     }));
-    expect((await post({ points: spread, industry: "58", catchment_m: 3000 })).status).toBe(400);
+    expect((await post({ points: spread, industry: "58", catchment_radius: 3000 })).status).toBe(
+      400,
+    );
   });
 });
 

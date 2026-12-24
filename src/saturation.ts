@@ -1,4 +1,4 @@
-// 需要に対して店が少ない地域 (/v1/saturation)。範囲の中の 250m メッシュごとに、メッシュの中心から catchment_m 以内の
+// 需要に対して店が少ない地域 (/v1/saturation)。範囲の中の 250m メッシュごとに、メッシュの中心から catchment_radius 以内の
 // 需要 (国勢調査の人口など) と同じ業種の店の数を数え、「もう 1 店出したときの 1 店あたりの需要」で並べる。
 // 客も店も市区町村の境を越えて数える。需要は Queria の area_profile データセットの profile.indicators_by_mesh_250m、
 // 店は profile.facilities、全国の 1 店あたりの需要は profile.indicators_by_industry を読む
@@ -13,6 +13,7 @@ import { type Cell, meshCell, meshCode, type MultiPolygon } from "@queria-io/rou
 
 import { type DataOrigin, datasetStore, versionName } from "./api/dataset";
 import { Unavailable } from "./api/errors";
+import { inMeshGrid, outsideMeshGrid, outsideMeshLatitudes } from "./area";
 import { FACILITY_TABLE, insideOf, MESH_TABLE, readRows } from "./stats";
 
 export const INDUSTRY_TABLE = "profile.indicators_by_industry";
@@ -74,6 +75,8 @@ export const HALF_DIAGONAL_M = 200;
 
 /** 中心が地点から radius m 以内にある 250m メッシュ */
 export const cellsWithin = (center: { lng: number; lat: number }, radius: number): Cell[] => {
+  const span = radius / M_PER_DEG_LAT;
+  if (outsideMeshLatitudes(center.lat - span, center.lat + span)) return [];
   const [cx, cy] = cellOf(center.lng, center.lat);
   const nx = Math.ceil(radius / (CELL.lng * mPerDegLng(center.lat))) + 1;
   const ny = Math.ceil(radius / (CELL.lat * M_PER_DEG_LAT)) + 1;
@@ -81,7 +84,10 @@ export const cellsWithin = (center: { lng: number; lat: number }, radius: number
     Array.from({ length: 2 * nx + 1 }, (_, i): Cell => [cx + i - nx, cy + j - ny]),
   )
     .flat()
-    .filter((c) => distance(centerOf(c), center) <= radius);
+    .filter((c) => {
+      const at = centerOf(c);
+      return inMeshGrid(at) && distance(at, center) <= radius;
+    });
 };
 
 export type SaturationMesh = {
@@ -109,6 +115,7 @@ const round = (x: number, digits: number) => Math.round(x * 10 ** digits) / 10 *
 
 /** 範囲の中に中心がある 250m メッシュ。範囲の外接矩形のメッシュから、中心が範囲に入るものを残す */
 export const cellsInside = (area: MultiPolygon): Cell[] => {
+  if (outsideMeshGrid(area)) return [];
   const points = area.coordinates.flat(2);
   const [x0, x1] = [Math.min(...points.map((p) => p[0])), Math.max(...points.map((p) => p[0]))];
   const [y0, y1] = [Math.min(...points.map((p) => p[1])), Math.max(...points.map((p) => p[1]))];
@@ -121,7 +128,7 @@ export const cellsInside = (area: MultiPolygon): Cell[] => {
     .flat()
     .filter((c) => {
       const { lng, lat } = centerOf(c);
-      return inside([lng, lat]);
+      return inMeshGrid({ lng, lat }) && inside([lng, lat]);
     });
 };
 

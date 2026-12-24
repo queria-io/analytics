@@ -2,6 +2,29 @@
 // (外周は反時計回り、穴は時計回り) にする
 import { type Cell, meshCell, type MultiPolygon } from "@queria-io/routes";
 
+// routes の meshCode は 1 次メッシュの緯度 (40 分単位) と経度 (東経 − 100) を
+// ゼロ埋めせずに連結する。どちらも 2 桁になるセルだけが 10 桁の 250m コードを持つ。
+const WEST = 110;
+const EAST = 180;
+const SOUTH = (10 * 40) / 60;
+const NORTH = (100 * 40) / 60;
+
+export const outsideMeshLatitudes = (south: number, north: number) =>
+  north < SOUTH || south >= NORTH;
+
+export const inMeshGrid = ({ lng, lat }: { lng: number; lat: number }) =>
+  lng >= WEST && lng < EAST && lat >= SOUTH && lat < NORTH;
+
+export const outsideMeshGrid = (area: MultiPolygon) => {
+  const points = area.coordinates.flat(2);
+  return (
+    points.every(([lng]) => lng < WEST) ||
+    points.every(([lng]) => lng >= EAST) ||
+    points.every(([, lat]) => lat < SOUTH) ||
+    points.every(([, lat]) => lat >= NORTH)
+  );
+};
+
 type Ring = [number, number][];
 
 /** 地球半径 (m)。queria.io の SQL の関数 trade_area_* (DuckDB の ST_Distance_Sphere) と同じ値 */
@@ -148,7 +171,7 @@ export const shapeError = (area: MultiPolygon): string | undefined => {
     const [cx0, cx1] = [s.a[0], s.b[0]].map((v) => cellOf(v, x0, w)).sort((a, b) => a - b);
     const [cy0, cy1] = [s.a[1], s.b[1]].map((v) => cellOf(v, y0, h)).sort((a, b) => a - b);
     work += (cx1 - cx0 + 1) * (cy1 - cy0 + 1);
-    if (work > CHECK_LIMIT) return "area: 多角形が複雑すぎます。頂点を減らしてください";
+    if (work > CHECK_LIMIT) return "area: the polygon is too complex. Use fewer vertices";
     for (let cx = cx0; cx <= cx1; cx++)
       for (let cy = cy0; cy <= cy1; cy++) {
         const list = cells.get(cx * side + cy);
@@ -158,11 +181,11 @@ export const shapeError = (area: MultiPolygon): string | undefined => {
   }
   for (const list of cells.values()) {
     work += (list.length * (list.length - 1)) / 2;
-    if (work > CHECK_LIMIT) return "area: 多角形が複雑すぎます。頂点を減らしてください";
+    if (work > CHECK_LIMIT) return "area: the polygon is too complex. Use fewer vertices";
     for (let i = 0; i < list.length; i++)
       for (let j = i + 1; j < list.length; j++)
         if (!adjacent(list[i], list[j]) && intersects(list[i], list[j]))
-          return "area: 辺が交わっているか重なっています。多角形どうしを重ねず、環が自分と交わらないようにしてください";
+          return "area: edges intersect or overlap. Avoid overlapping polygons and self-intersecting rings";
   }
   // 辺が交わらないので、環どうしは含むか離れているかのどちらか。頂点 1 つで調べる
   const boxes = rings.map(({ ring }) =>
@@ -179,13 +202,13 @@ export const shapeError = (area: MultiPolygon): string | undefined => {
   for (let s = 0; s < rings.length; s++) {
     const { polygon, outer } = rings[s];
     const outerOf = rings.findIndex((x) => x.polygon === polygon && x.outer);
-    if (!outer && !contains(outerOf, s)) return "area: 穴が外周の外にあります";
+    if (!outer && !contains(outerOf, s)) return "area: a hole lies outside its outer ring";
     // 外周は、ほかの多角形の塗られた部分 (外周の中で、穴の外) に入ってはいけない
     const covered = rings.reduce(
       (odd, x, r) => (x.polygon !== polygon && contains(r, s) ? !odd : odd),
       false,
     );
-    if (outer && covered) return "area: 多角形どうしが重なっています";
+    if (outer && covered) return "area: polygons overlap";
   }
   return undefined;
 };
