@@ -23,6 +23,7 @@ import { Unavailable } from "./api/errors";
 
 export const MESH_TABLE = "profile.indicators_by_mesh_250m";
 export const FACILITY_TABLE = "profile.facilities";
+export const AGE_TABLE = "profile.population_by_age_and_small_area";
 export const CITY_TABLE = "profile.mesh_250m_by_city";
 
 /**
@@ -109,6 +110,25 @@ export type FacilityPoint = {
   category: string | null;
 };
 
+/** 年齢階級の下限。0〜74 歳は 5 歳刻みで、最後は 75 歳以上 */
+export const AGE_STARTS = Array.from({ length: 16 }, (_, i) => i * 5);
+const AGE_LAST = 75;
+type Sex = "male" | "female";
+const ageColumn = (sex: Sex, start: number) =>
+  `${sex}_${start === AGE_LAST ? "75_over" : `${start}_${start + 4}`}`;
+const AGE_COLUMNS = (["male", "female"] as const).flatMap((sex) =>
+  AGE_STARTS.map((start) => ageColumn(sex, start)),
+);
+
+/** 町丁目 1 つの代表点と男女別の年齢階級の人口。秘匿の町丁目は人口が null */
+export type AgeRow = {
+  mesh_250m_code: string;
+  longitude: number;
+  latitude: number;
+  age_unknown: number | null;
+  [column: string]: string | number | null | undefined;
+};
+
 /**
  * メッシュの表。rows はメッシュコードの行を返す (行の無いメッシュは人口も施設も 0)。
  * points はメッシュコードの店舗・施設の点を返す
@@ -118,6 +138,8 @@ export type MeshTable = {
   /** withPercentile が true のときだけパーセンタイルの列も読む (meshes を求められたとき) */
   rows: (codes: string[], withPercentile?: boolean) => Promise<MeshRow[]>;
   points: (codes: string[]) => Promise<FacilityPoint[]>;
+  /** 代表点がメッシュに入る町丁目の年齢階級 (profile.population_by_age_and_small_area)。テストの表では省いてよい */
+  ages?: (codes: string[]) => Promise<AgeRow[]>;
   /** 市区町村コードの 250m メッシュ (profile.mesh_250m_by_city)。テストの表では省いてよい */
   cityMeshes?: (cityCode: string) => Promise<string[]>;
 };
@@ -225,6 +247,28 @@ export const facilitiesOf = (
   return { ...Object.fromEntries(FACILITY_COLUMNS.map((c) => [c, count(c)])), meshes };
 };
 
+/**
+ * 男女別の年齢階級の人口。町丁目は按分せず、代表点が範囲に入るものをまるごと合計する。秘匿の町丁目の人口は
+ * 合算先の町丁目に含まれるので、数だけを suppressed_small_areas で返す
+ */
+export const agesOf = (rows: AgeRow[], area: MultiPolygon) => {
+  const inside = insideOf(area);
+  const within = rows.filter((r) => inside([r.longitude, r.latitude]));
+  const known = within.filter((r) => r[ageColumn("male", 0)] != null);
+  const sum = (column: string) => known.reduce((s, r) => s + Number(r[column] ?? 0), 0);
+  return {
+    groups: AGE_STARTS.map((start) => ({
+      age_from: start,
+      age_to: start === AGE_LAST ? null : start + 4,
+      male: sum(ageColumn("male", start)),
+      female: sum(ageColumn("female", start)),
+    })),
+    age_unknown: sum("age_unknown"),
+    small_areas: known.length,
+    suppressed_small_areas: within.length - known.length,
+  };
+};
+
 /** 地図に塗るための、メッシュごとの重なる割合と値 (按分する前の値) */
 export type MeshValue = {
   mesh_code: string;
@@ -284,15 +328,17 @@ type Pick = "span" | "each";
 const conditionOf = (pick: Pick, sorted: string[]): Condition =>
   pick === "each" ? { in: sorted } : { gte: sorted[0], lte: sorted.at(-1)! };
 
-/** 1 次メッシュごとに分けて mesh_code の順に並べた表から、メッシュコードの行を読む */
-export const readRows = async <T extends { mesh_code: string }>(
+/** 1 次メッシュごとに分けてメッシュコード (key の列) の順に並べた表から、メッシュコードの行を読む */
+export const readRows = async <T extends object>(
   store: Store,
   files: DataFile[],
   codes: string[],
   columns: string[],
   pick: Pick,
   keep: (row: T) => boolean = () => true,
+  key: "mesh_code" | "mesh_250m_code" = "mesh_code",
 ): Promise<T[]> => {
+  const codeOf = (row: T) => (row as Record<string, unknown>)[key] as string;
   const cache = footerCache();
   const wanted = new Set(codes);
   const groups = Map.groupBy(codes, (c) => c.slice(0, 4));
@@ -303,15 +349,10 @@ export const readRows = async <T extends { mesh_code: string }>(
   const read = async (file: DataFile, group: string[]) => {
     const parquet = await openParquet(store, file, { cache });
     if (pick === "each") {
-      const rows = await readWhere<T>(
-        parquet,
-        "mesh_code",
-        conditionOf(pick, group.toSorted()),
-        columns,
-      );
-      return rows.filter((r) => wanted.has(r.mesh_code) && keep(r));
+      const rows = await readWhere<T>(parquet, key, conditionOf(pick, group.toSorted()), columns);
+      return rows.filter((r) => wanted.has(codeOf(r)) && keep(r));
     }
-    const column = parquet.columns?.find((c) => c.name === "mesh_code")?.physical ?? "mesh_code";
+    const column = parquet.columns?.find((c) => c.name === key)?.physical ?? key;
     const ranges = [...Map.groupBy(group.toSorted(), (c) => c.slice(0, 7)).values()]
       .flatMap((strip) =>
         rowRangesFor(parquet.metadata, column, { gte: strip[0], lte: strip[strip.length - 1] }),
@@ -326,7 +367,7 @@ export const readRows = async <T extends { mesh_code: string }>(
     const rows = await Promise.all(
       ranges.map((range) => readParquetRows<T>(parquet, { ...range, columns })),
     );
-    return rows.flat().filter((r) => wanted.has(r.mesh_code) && keep(r));
+    return rows.flat().filter((r) => wanted.has(codeOf(r)) && keep(r));
   };
   const parts = files.every(mesh80kmOf)
     ? files.flatMap((f) => {
@@ -345,6 +386,7 @@ export const fromMeshDataset = (dataset: string, origin: DataOrigin = {}): LoadM
     if (!meshFiles) throw new Unavailable(`${MESH_TABLE} is missing`);
     // 施設の点の表は facilities を求められたときだけ読む。無いバージョンでも census と meshes は返す
     const pointFiles = tableFiles(v, FACILITY_TABLE);
+    const ageFiles = tableFiles(v, AGE_TABLE);
     const meshColumns = ["mesh_code", ...CENSUS_COLUMNS, ...FACILITY_COLUMNS];
     const pointColumns = ["mesh_code", "longitude", "latitude", "category"];
     return {
@@ -363,6 +405,20 @@ export const fromMeshDataset = (dataset: string, origin: DataOrigin = {}): LoadM
         if (!codes.length) return [];
         if (!pointFiles) throw new Unavailable(`${FACILITY_TABLE} is missing`);
         return readRows<FacilityPoint>(store, pointFiles, codes, pointColumns, "each");
+      },
+      ages: async (codes) => {
+        if (!codes.length) return [];
+        if (!ageFiles) throw new Unavailable(`${AGE_TABLE} is missing`);
+        const columns = ["mesh_250m_code", "longitude", "latitude", ...AGE_COLUMNS, "age_unknown"];
+        return readRows<AgeRow>(
+          store,
+          ageFiles,
+          codes,
+          columns,
+          "span",
+          undefined,
+          "mesh_250m_code",
+        );
       },
       cityMeshes: async (cityCode) => {
         const files = tableFiles(v, CITY_TABLE);
