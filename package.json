@@ -13,7 +13,9 @@
     "typecheck": "tsc --noEmit",
     "check": "oxlint && oxfmt --check .",
     "fix": "oxlint --fix && oxfmt .",
-    "build": "cf build"
+    "build": "cf build",
+    "index:build": "sdb build",
+    "index:stg": "sdb deploy"
   },
   "dependencies": {
     "@hono/zod-openapi": "^1.6.3",
@@ -21,11 +23,13 @@
     "@queria-io/routes": "^0.4.0",
     "hono": "^4.13.14",
     "pmtiles": "^4.5.0",
+    "static-db-builder": "github:queria-io/static-db-builder#f24654dd34b9040fad3464844bbc68656db7bb3a",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "^2.0.3",
     "@cloudflare/workers-types": "^5.20261014.1",
+    "@types/node": "26.6.12",
     "cf": "1.1.0",
     "oxfmt": "^0.73.0",
     "oxlint": "^1.76.0",
