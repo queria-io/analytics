@@ -69,14 +69,14 @@ export type UnitsOf = (body: Record<string, unknown>, query: URLSearchParams) =>
 export const rows = (list: unknown, max: number): number | undefined =>
   Array.isArray(list) && list.length >= 1 && list.length <= max ? list.length : undefined;
 
-/** Bodies larger than this are not read to count rows */
+/** Larger bodies are refused on the paths in `units`: their rows are not counted */
 const UNITS_BODY_BYTES = 1024 * 1024;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** The body as JSON, read from a copy so the handler can read it again. {} if it is not a JSON object or too large */
-const bodyIn = async (request: Request): Promise<Record<string, unknown>> => {
+/** The body as JSON, read from a copy so the handler can read it again. {} if it is not a JSON object, undefined if it is too large */
+const bodyIn = async (request: Request): Promise<Record<string, unknown> | undefined> => {
   if (request.method !== "POST" || !request.body) return {};
   const reader = request.clone().body?.getReader();
   if (!reader) return {};
@@ -89,7 +89,7 @@ const bodyIn = async (request: Request): Promise<Record<string, unknown>> => {
     if (size > UNITS_BODY_BYTES) {
       // Not awaited: a copy's cancel settles only when the handler's side is done too
       reader.cancel().catch(() => undefined);
-      return {};
+      return undefined;
     }
     chunks.push(value);
   }
@@ -101,8 +101,11 @@ const bodyIn = async (request: Request): Promise<Record<string, unknown>> => {
   }
 };
 
-const unitsIn = async (request: Request, unitsOf: UnitsOf): Promise<number> => {
-  const units = unitsOf(await bodyIn(request), new URL(request.url).searchParams);
+/** The units of a batch call, or undefined when its body is too large to count */
+const unitsIn = async (request: Request, unitsOf: UnitsOf): Promise<number | undefined> => {
+  const body = await bodyIn(request);
+  if (!body) return undefined;
+  const units = unitsOf(body, new URL(request.url).searchParams);
   return units !== undefined && Number.isInteger(units) && units >= 1 ? units : 1;
 };
 
@@ -150,7 +153,9 @@ export const apiApp = <E extends Env & { Bindings: ApiBindings }>(
     if (c.req.method === "OPTIONS") return next();
     const count: Pick<KeyCheck, "session" | "units"> = {};
     const unitsOf = options?.units?.[c.req.path];
-    if (unitsOf) count.units = await unitsIn(c.req.raw, unitsOf);
+    const units = unitsOf ? await unitsIn(c.req.raw, unitsOf) : undefined;
+    const tooLarge = unitsOf !== undefined && units === undefined;
+    if (unitsOf) count.units = units ?? 1;
     if (c.req.method === "GET" && options?.sessionPaths?.includes(c.req.path)) {
       const values = c.req.queries("session");
       if (values) {
@@ -166,6 +171,7 @@ export const apiApp = <E extends Env & { Bindings: ApiBindings }>(
     }
     const checked = await checkKey(c.env.KEYS, api, c.req.raw, count);
     if (checked.ok) {
+      if (tooLarge) return fail("payload_too_large", "The body must be 1 MiB or smaller");
       tiers.set(c.req.raw, checked.tier);
       return next();
     }

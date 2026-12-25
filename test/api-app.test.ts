@@ -240,6 +240,12 @@ describe("units", () => {
     expect(await unitsOf(() => post(`{"items":["${"a".repeat(1024 * 1024)}"]}`))).toBe(1);
   });
 
+  it("refuses a body too large to count, whatever fills it", async () => {
+    const res = await post('{"items":["a","b","c"]}' + " ".repeat(1024 * 1024));
+    expect(res.status).toBe(413);
+    expect(await res.json()).toMatchObject({ error: { code: "payload_too_large" } });
+  });
+
   it("passes no units on other paths", async () => {
     expect(await unitsOf(() => app.request("/v1/one", {}, { KEYS: service }))).toBeUndefined();
   });
