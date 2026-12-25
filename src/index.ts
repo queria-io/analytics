@@ -34,11 +34,12 @@ import {
   vertices,
 } from "./area";
 import { memoryBudget } from "./budget";
+import { populationShares } from "./cells";
+import { CENSUS_COLUMNS, DEMANDS, FACILITY_COLUMNS } from "./columns";
 import {
   catchmentCodes,
   cellsInside,
   cellsWithin,
-  DEMANDS,
   fromSaturationDataset,
   type LoadSaturation,
   pointCodes,
@@ -47,13 +48,12 @@ import {
   type SaturationTable,
   storesIn,
 } from "./saturation";
+import { bucketFiles, fromIndex } from "./index-tables";
 import { fromDataset, type Loaded } from "./source";
 import {
   agesOf,
-  CENSUS_COLUMNS,
   censusOf,
   edgeMeshes,
-  FACILITY_COLUMNS,
   facilitiesOf,
   fromMeshDataset,
   type MeshRow,
@@ -69,6 +69,8 @@ export type Env = DataEnv &
     DATASET: string;
     /** stats の 250m メッシュのデータセット (handle/name)。profile.indicators_by_mesh_250m と profile.facilities を読む (src/stats.ts) */
     STATS_DATASET: string;
+    /** STATS_DATASET の表の索引を sdb deploy が置いた R2 バケット。あれば、data.queria.io の代わりに読む (src/index-tables.ts) */
+    INDEX?: R2Bucket;
   };
 
 const API_VERSION = "0.1.0";
@@ -78,6 +80,7 @@ const ATTRIBUTION = ["© OpenStreetMap contributors", "出典: 国土地理院 (
 const attributionOf = (parts: string[]) => parts.join(" / ");
 const CENSUS_ATTRIBUTION = [
   "出典: 政府統計の総合窓口 (e-Stat)、総務省統計局「令和2年国勢調査」250m メッシュ統計",
+  "Queria の population_estimates (建物別の推計人口。国土交通省 Project PLATEAU・国土地理院最適化ベクトルタイルを加工)",
 ];
 const AGE_ATTRIBUTION = [
   "出典: 政府統計の総合窓口 (e-Stat)、総務省統計局「令和2年国勢調査」小地域集計",
@@ -151,8 +154,13 @@ export type Load = (env: Env, waitUntil?: (p: Promise<unknown>) => void) => Prom
 /** stats のメッシュの表を読む。テストでは手元の行を渡す */
 export type LoadStats = (env: Env, waitUntil?: (p: Promise<unknown>) => void) => Promise<MeshTable>;
 
+/** 索引を isolate の中で使い回す。stats と saturation は同じバージョンを読む */
+let openedIndex: ReturnType<typeof fromIndex> | undefined;
+const indexOf = (bucket: R2Bucket) => (openedIndex ??= fromIndex(bucketFiles(bucket)));
+
 const openedSaturation = new Map<string, LoadSaturation>();
 const saturationFromQueria = (env: Env): LoadSaturation => {
+  if (env.INDEX) return indexOf(env.INDEX);
   const { STATS_DATASET } = env;
   const open =
     openedSaturation.get(STATS_DATASET) ?? fromSaturationDataset(STATS_DATASET, dataOriginOf(env));
@@ -183,6 +191,7 @@ export const SATURATION_LIMITS = {
 
 const openedStats = new Map<string, ReturnType<typeof fromMeshDataset>>();
 const statsFromQueria: LoadStats = (env, waitUntil) => {
+  if (env.INDEX) return indexOf(env.INDEX)(waitUntil);
   const { STATS_DATASET } = env;
   const open = openedStats.get(STATS_DATASET) ?? fromMeshDataset(STATS_DATASET, dataOriginOf(env));
   openedStats.set(STATS_DATASET, open);
@@ -223,7 +232,7 @@ export const makeApp = (
         .optional()
         .openapi({
           description:
-            "令和2年国勢調査の 250m メッシュ統計を、範囲が重なる面積の割合で按分した合計 (メッシュの中では一様に住むと仮定)。年齢・世帯の種類・外国人の内訳は秘匿のメッシュを含まないので、合計が population・households に届かないことがある。年齢は 0〜14 歳・15〜64 歳・65 歳以上・75 歳以上・85 歳以上・95 歳以上 (65 歳以上は 75 歳以上を含む) で、それぞれ男女別の値がある",
+            "令和2年国勢調査の 250m メッシュ統計の合計。範囲の端のメッシュは、メッシュを 16 に分けたマス (約 62.5m) ごとの建物の推計人口の割合で、住宅のある位置に合わせて按分する (推計人口のある建物が無いメッシュは重なる面積で按分)。年齢・世帯の種類・外国人の内訳は秘匿のメッシュを含まないので、合計が population・households に届かないことがある。年齢は 0〜14 歳・15〜64 歳・65 歳以上・75 歳以上・85 歳以上・95 歳以上 (65 歳以上は 75 歳以上を含む) で、それぞれ男女別の値がある",
         }),
       ages: z
         .object({
@@ -277,7 +286,10 @@ export const makeApp = (
         .array(
           z.object({
             mesh_code: z.string(),
-            share: z.number().openapi({ description: "メッシュのうち範囲が覆う面積の割合 (0〜1)" }),
+            share: z.number().openapi({
+              description:
+                "メッシュのうち範囲が覆う面積の割合 (0〜1)。census の人口の按分に使う割合とは違う",
+            }),
             population: z.number().int().nullable(),
             households: z.number().int().nullable(),
             facilities: z.number().int().nullable(),
@@ -345,7 +357,7 @@ export const makeApp = (
   };
 
   /**
-   * 範囲が重なる 250m メッシュの値を按分して合計する (施設は端のメッシュの点を数える)。指定された stats だけを返す。
+   * 範囲が重なる 250m メッシュの値を合計する (人口は端のメッシュを按分し、施設は端のメッシュの点を数える)。指定された stats だけを返す。
    * rowsOf は限界値商圏で読んだ行を使い回すときに渡す
    */
   const statsIn = async (
@@ -376,7 +388,10 @@ export const makeApp = (
     });
     return {
       ...(asked.includes("census") && {
-        census: { ...censusOf(shares, rows), source: source(CENSUS_ATTRIBUTION) },
+        census: {
+          ...censusOf(populationShares(shares, rows, area), rows),
+          source: source(CENSUS_ATTRIBUTION),
+        },
       }),
       ...(asked.includes("ages") && {
         ages: { ...agesOf(ages, area), source: source(AGE_ATTRIBUTION) },
@@ -498,7 +513,7 @@ export const makeApp = (
     500: error("250m メッシュの表を読めない"),
   };
 
-  const STATS_DESCRIPTION = `カンマ区切りで指定する。既定は census。census: 範囲の中の人口・男女・年齢区分・世帯の人員と種類 (令和2年国勢調査の 250m メッシュを重なる面積で按分)。ages: 男女別の 5 歳階級の人口 (代表点が範囲に入る町丁目の合計)。facilities: 範囲の中の施設の件数。meshes: 重なる 250m メッシュごとの割合と値。地域メッシュの範囲外のセルは含めない。指定しても 1 回と数える`;
+  const STATS_DESCRIPTION = `カンマ区切りで指定する。既定は census。census: 範囲の中の人口・男女・年齢区分・世帯の人員と種類 (令和2年国勢調査の 250m メッシュ。端のメッシュは住宅のある位置で按分)。ages: 男女別の 5 歳階級の人口 (代表点が範囲に入る町丁目の合計)。facilities: 範囲の中の施設の件数。meshes: 重なる 250m メッシュごとの割合と値。地域メッシュの範囲外のセルは含めない。指定しても 1 回と数える`;
 
   /** 渡された範囲の大きさと形を確かめる。受けられなければその理由 */
   const areaError = (area: MultiPolygon) =>
@@ -542,7 +557,7 @@ export const makeApp = (
     summary: "円の中の人口・施設",
     description: [
       `中心から半径 radius (${AREA_LIMITS.radiusM.toLocaleString()}m まで) の円の中の値を返す。`,
-      "円は球面上で中心から 64 方位に半径だけ進んだ点を結んだ多角形。人口と世帯は到達圏の stats と同じく 250m メッシュを重なる面積で按分する。",
+      "円は球面上で中心から 64 方位に半径だけ進んだ点を結んだ多角形。人口と世帯は到達圏の stats と同じく 250m メッシュを合計し、端のメッシュは住宅のある位置で按分する。",
     ].join(""),
     request: {
       query: z.object({
@@ -981,7 +996,7 @@ export const makeApp = (
     summary: "限界値商圏",
     description: [
       "地点の周りの人口などが目標の値に届く、最小の分数 (到達圏) か半径 (円) を返す。",
-      "値は stats の census と同じく 250m メッシュを重なる面積で按分した合計で、範囲を広げても減らない。",
+      "値は stats の census と同じ数え方の合計で、範囲を広げても減らない。",
       `徒歩・車は 1 分刻みで、上限は到達圏と同じ (徒歩 ${MODES.walk.maxMinutes} 分、車 ${MODES.car.maxMinutes} 分)。円は ${RADIUS_STEP}m 刻みで ${AREA_LIMITS.radiusM.toLocaleString()}m まで。`,
       "道路網の対象外の地点や道に寄せられない地点では、空の到達圏と reached: false を返す。",
       "到達圏の分数は、上限の分数で 1 回探索した結果から輪郭を引き直して比べるので、同じ分数の routes.queria.io の /v1/isochrone と格子の間隔ほどずれることがある。",
@@ -1055,9 +1070,10 @@ export const makeApp = (
     ): Promise<Found | undefined> => {
       const rowsOf = cachedRows(table, asked.includes("meshes"));
       const valueAt = async (step: number) => {
-        const shares = sharesOf(areaAt(step));
+        const area = areaAt(step);
+        const shares = sharesOf(area);
         const rows = await rowsOf(shares.map((s) => s.code)).catch(unavailable);
-        return censusOf(shares, rows)[target];
+        return censusOf(populationShares(shares, rows, area), rows)[target];
       };
       const step = await firstReaching(max, value, valueAt, from);
       if (step === undefined && !last) return undefined;

@@ -1,6 +1,6 @@
 // 到達圏の中の人口・世帯・施設 (stats)。Queria の area_profile データセットの profile.indicators_by_mesh_250m (国勢調査の 250m メッシュ
-// ごとの人口と世帯、施設の件数) を、到達圏が重なる面積の割合 (@queria-io/routes の meshShares) で按分して合計する。
-// メッシュの中では人が一様に住んでいると仮定する。施設は按分せず、到達圏の端のメッシュだけ profile.facilities の
+// ごとの人口と世帯、施設の件数) を合計する。到達圏の端のメッシュの人口と世帯は、住宅のある位置で決めた割合
+// (cells.ts の populationShares) で按分する。施設は按分せず、到達圏の端のメッシュだけ profile.facilities の
 // 点が到達圏に入るかで数える
 import {
   cacheApiFooterCache,
@@ -18,6 +18,18 @@ import {
 } from "@queria-io/fdl";
 import type { MeshShare, MultiPolygon } from "@queria-io/routes";
 
+import {
+  AGE_COLUMNS,
+  AGE_LAST,
+  AGE_STARTS,
+  ageColumn,
+  CELL_SHARE_COLUMNS,
+  CENSUS_COLUMNS,
+  FACILITY_COLUMNS,
+  PERCENTILE_COLUMNS,
+  PERCENTILE_OF,
+  SCOPES,
+} from "./columns";
 import { type DataOrigin, datasetStore, versionName } from "./api/dataset";
 import { Unavailable } from "./api/errors";
 
@@ -26,78 +38,10 @@ export const FACILITY_TABLE = "profile.facilities";
 export const AGE_TABLE = "profile.population_by_age_and_small_area";
 export const CITY_TABLE = "profile.mesh_250m_by_city";
 
-/**
- * 按分して合計する国勢調査の列。応答では census_ を外した名前で返す。年齢は 0〜14・15〜64・65 以上・75 以上・
- * 85 以上・95 以上 (以上の区分は上の区分を含む) で、それぞれ男女別の列がある
- */
-export const CENSUS_COLUMNS = [
-  "census_population",
-  "census_population_male",
-  "census_population_female",
-  "census_population_under_15",
-  "census_population_under_15_male",
-  "census_population_under_15_female",
-  "census_population_15_64",
-  "census_population_15_64_male",
-  "census_population_15_64_female",
-  "census_population_65_over",
-  "census_population_65_over_male",
-  "census_population_65_over_female",
-  "census_population_75_over",
-  "census_population_75_over_male",
-  "census_population_75_over_female",
-  "census_population_85_over",
-  "census_population_85_over_male",
-  "census_population_85_over_female",
-  "census_population_95_over",
-  "census_population_95_over_male",
-  "census_population_95_over_female",
-  "census_foreign_population",
-  "census_households",
-  "census_general_households",
-  "census_households_1_person",
-  "census_households_2_person",
-  "census_households_3_person",
-  "census_households_4_person",
-  "census_households_5_person",
-  "census_households_6_person",
-  "census_households_7_over_person",
-  "census_nuclear_family_households",
-  "census_households_with_under_6",
-  "census_households_with_65_over",
-  "census_elderly_single_households",
-  "census_elderly_couple_households",
-] as const;
-
-/** 按分して合計する施設の件数の列 (Queria の poi の閉店を除いた店舗・施設を 250m メッシュで数えたもの) */
-export const FACILITY_COLUMNS = [
-  "facility_count",
-  "food_count",
-  "grocery_count",
-  "shopping_count",
-  "medical_count",
-  "education_count",
-] as const;
-
-/**
- * パーセンタイルの列 (profile.indicators_by_mesh_250m の <指標>_pct_national・_pct_prefecture・_pct_city)。
- * 全国・同じ都道府県・同じ市区町村のメッシュの中で、値がこのメッシュより小さいメッシュの割合 (0〜100)。
- * 応答の名前と、データセットの指標の列
- */
-const PERCENTILE_OF = {
-  population: "census_population",
-  aged_65_over_rate: "census_aged_65_over_rate",
-  facilities: "facility_count",
-} as const;
-const SCOPES = ["national", "prefecture", "city"] as const;
-
-export const PERCENTILE_COLUMNS = Object.values(PERCENTILE_OF).flatMap((c) =>
-  SCOPES.map((s) => `${c}_pct_${s}` as const),
-);
-
 type Column =
   | (typeof CENSUS_COLUMNS)[number]
   | (typeof FACILITY_COLUMNS)[number]
+  | (typeof CELL_SHARE_COLUMNS)[number]
   | (typeof PERCENTILE_COLUMNS)[number];
 
 export type MeshRow = { mesh_code: string } & Partial<Record<Column, number | bigint | null>>;
@@ -109,16 +53,6 @@ export type FacilityPoint = {
   latitude: number;
   category: string | null;
 };
-
-/** 年齢階級の下限。0〜74 歳は 5 歳刻みで、最後は 75 歳以上 */
-export const AGE_STARTS = Array.from({ length: 16 }, (_, i) => i * 5);
-const AGE_LAST = 75;
-type Sex = "male" | "female";
-const ageColumn = (sex: Sex, start: number) =>
-  `${sex}_${start === AGE_LAST ? "75_over" : `${start}_${start + 4}`}`;
-const AGE_COLUMNS = (["male", "female"] as const).flatMap((sex) =>
-  AGE_STARTS.map((start) => ageColumn(sex, start)),
-);
 
 /** 町丁目 1 つの代表点と男女別の年齢階級の人口。秘匿の町丁目は人口が null */
 export type AgeRow = {
@@ -166,7 +100,7 @@ const sumOf = (
 const byCodeOf = (rows: MeshRow[]) => new Map(rows.map((r) => [r.mesh_code, r]));
 
 /**
- * 国勢調査の値に重なる割合を掛けて合計し、人数は整数に丸める。秘匿で内訳が NULL のメッシュは 0 として数える。
+ * 国勢調査の値に、範囲に入る割合 (populationShares) を掛けて合計し、人数は整数に丸める。秘匿で内訳が NULL のメッシュは 0 として数える。
  * meshes は人口の行がある (施設だけのメッシュを除く) メッシュの数
  */
 export const censusOf = (shares: MeshShare[], rows: MeshRow[]): Sums =>
@@ -387,7 +321,12 @@ export const fromMeshDataset = (dataset: string, origin: DataOrigin = {}): LoadM
     // 施設の点の表は facilities を求められたときだけ読む。無いバージョンでも census と meshes は返す
     const pointFiles = tableFiles(v, FACILITY_TABLE);
     const ageFiles = tableFiles(v, AGE_TABLE);
-    const meshColumns = ["mesh_code", ...CENSUS_COLUMNS, ...FACILITY_COLUMNS];
+    const meshColumns = [
+      "mesh_code",
+      ...CENSUS_COLUMNS,
+      ...FACILITY_COLUMNS,
+      ...CELL_SHARE_COLUMNS,
+    ];
     const pointColumns = ["mesh_code", "longitude", "latitude", "category"];
     return {
       version: versionName(dataset.split("/").at(-1)!, v),

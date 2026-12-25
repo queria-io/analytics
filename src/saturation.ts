@@ -13,20 +13,11 @@ import { type Cell, meshCell, meshCode, type MultiPolygon } from "@queria-io/rou
 
 import { type DataOrigin, datasetStore, versionName } from "./api/dataset";
 import { Unavailable } from "./api/errors";
-import { inMeshGrid, outsideMeshGrid, outsideMeshLatitudes } from "./area";
+import { cellOfCode, inMeshGrid, outsideMeshGrid, outsideMeshLatitudes } from "./area";
+import { type Demand, DEMANDS } from "./columns";
 import { FACILITY_TABLE, insideOf, MESH_TABLE, readRows } from "./stats";
 
 export const INDUSTRY_TABLE = "profile.indicators_by_industry";
-
-/** 需要に選べる profile.indicators_by_mesh_250m の列。応答と profile.indicators_by_industry では census_ を外した名前 */
-export const DEMANDS = [
-  "population",
-  "population_under_15",
-  "population_15_64",
-  "population_65_over",
-  "households",
-] as const;
-export type Demand = (typeof DEMANDS)[number];
 
 /** 店 1 件 */
 export type Store = { mesh_code: string; longitude: number; latitude: number };
@@ -90,6 +81,42 @@ export const cellsWithin = (center: { lng: number; lat: number }, radius: number
     });
 };
 
+/**
+ * The rows of meshes within radius m of the center of a mesh in row cy: the meshes in row y whose centers are within
+ * the radius are those up to `half` columns to either side
+ */
+const reachOf = (cy: number, radius: number): { y: number; half: number }[] => {
+  const at = centerOf([0, cy]);
+  const n = Math.ceil(radius / (CELL.lat * M_PER_DEG_LAT));
+  return Array.from({ length: 2 * n + 1 }, (_, j) => cy + j - n).flatMap((y) => {
+    const center = centerOf([0, y]);
+    const dy = distance(center, at);
+    if (dy > radius) return [];
+    return [{ y, half: Math.floor(halfWidth(radius, dy) / (CELL.lng * mPerDegLng(center.lat))) }];
+  });
+};
+
+/** Half the width (m) of a circle at dy m from its center */
+const halfWidth = (radius: number, dy: number) => Math.sqrt(radius ** 2 - dy ** 2);
+
+/** The number of values below x in an ascending list */
+const countBelow = (sorted: number[], x: number): number => {
+  let [lo, hi] = [0, sorted.length];
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (sorted[mid] < x) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+};
+
+/** Running totals, starting from 0 */
+const runningTotals = (values: number[]): number[] => {
+  const totals = [0];
+  for (const v of values) totals.push(totals[totals.length - 1] + v);
+  return totals;
+};
+
 export type SaturationMesh = {
   rank: number;
   mesh_code: string;
@@ -142,13 +169,24 @@ export const storesIn = (stores: Store[], area: MultiPolygon): number => {
  * 並べるメッシュの商圏にかかる 250m メッシュのコード (需要と店を読むメッシュ)。位置が catchment m 以内の店は、
  * 中心が catchment + 対角線の半分以内のメッシュにある
  */
-export const catchmentCodes = (targets: Cell[], catchment: number): string[] => [
-  ...new Set(
-    targets.flatMap((c) =>
-      cellsWithin(centerOf(c), catchment + HALF_DIAGONAL_M).map((n) => meshCode(n, 250)),
-    ),
-  ),
-];
+export const catchmentCodes = (targets: Cell[], catchment: number): string[] => {
+  // The columns to read, by row. A Set per row merges the overlaps of neighboring targets
+  const columns = new Map<number, Set<number>>();
+  for (const [cy, row] of Map.groupBy(targets, ([, y]) => y))
+    for (const { y, half } of reachOf(cy, catchment + HALF_DIAGONAL_M)) {
+      const read = columns.get(y) ?? new Set<number>();
+      columns.set(y, read);
+      // Neighbors in a row share most columns, so start after the last one added
+      let next = -Infinity;
+      for (const cx of row.map(([x]) => x).toSorted((p, q) => p - q)) {
+        for (let x = Math.max(next, cx - half); x <= cx + half; x++) read.add(x);
+        next = cx + half + 1;
+      }
+    }
+  return [...columns].flatMap(([y, xs]) =>
+    [...xs].flatMap((x): string[] => (inMeshGrid(centerOf([x, y])) ? [meshCode([x, y], 250)] : [])),
+  );
+};
 
 /** Demand within catchment m of a point, its stores, and the demand per store with and without one more store */
 export type SaturationValue = {
@@ -160,6 +198,21 @@ export type SaturationValue = {
 };
 
 type Measure = (at: { lng: number; lat: number }) => SaturationValue;
+
+const valueOf = (
+  demand: number,
+  stores: number,
+  nationalPerStore: number | null,
+): SaturationValue => {
+  const after = demand / (stores + 1);
+  return {
+    demand: Math.round(demand),
+    stores,
+    per_store: stores ? Math.round(demand / stores) : null,
+    per_store_after_entry: Math.round(after),
+    national_ratio: nationalPerStore ? round(after / nationalPerStore, 2) : null,
+  };
+};
 
 /** Larger demand per store after entry first, then larger demand */
 const byNeed = (a: SaturationValue, b: SaturationValue) =>
@@ -186,15 +239,70 @@ const measureOf = (
     const s = around
       .flatMap((n) => storesByCell.get(key(n)) ?? [])
       .filter((p) => distance({ lng: p.longitude, lat: p.latitude }, at) <= catchment).length;
-    const after = d / (s + 1);
-    return {
-      demand: Math.round(d),
-      stores: s,
-      per_store: s ? Math.round(d / s) : null,
-      per_store_after_entry: Math.round(after),
-      national_ratio: nationalPerStore ? round(after / nationalPerStore, 2) : null,
-    };
+    return valueOf(d, s, nationalPerStore);
   };
+};
+
+/**
+ * Demand within catchment m of the center of a mesh. The meshes within the radius are one run of columns per row, so
+ * each run is the difference of two running totals instead of a sum over its meshes
+ */
+const demandAround = (catchment: number, demand: Map<string, number | null>) => {
+  const cells = [...demand].map(([code, value]) => ({ cell: cellOfCode(code), value: value ?? 0 }));
+  const rows = new Map(
+    [...Map.groupBy(cells, ({ cell }) => cell[1])].map(([y, row]) => {
+      const sorted = row.toSorted((a, b) => a.cell[0] - b.cell[0]);
+      return [
+        y,
+        { xs: sorted.map((r) => r.cell[0]), totals: runningTotals(sorted.map((r) => r.value)) },
+      ] as const;
+    }),
+  );
+  const reaches = new Map<number, ReturnType<typeof reachOf>>();
+  return ([cx, cy]: Cell): number => {
+    const reach = reaches.get(cy) ?? reachOf(cy, catchment);
+    reaches.set(cy, reach);
+    return reach.reduce((sum, { y, half }) => {
+      const row = rows.get(y);
+      if (!row) return sum;
+      const upTo = (x: number) => row.totals[countBelow(row.xs, x)];
+      return sum + upTo(cx + half + 1) - upTo(cx - half);
+    }, 0);
+  };
+};
+
+/**
+ * The number of stores within catchment m of the center of each target. A store reaches one run of columns per row, so
+ * it is added where the run starts and taken off where it ends, and the running totals of the row are the counts
+ */
+const storesAround = (catchment: number, targets: Cell[], stores: Store[]) => {
+  const rows = [...Map.groupBy(targets, ([, y]) => y)].map(([y, row]) => {
+    const xs = row.map(([x]) => x).toSorted((a, b) => a - b);
+    return [y, { xs, changes: xs.map(() => 0) }] as const;
+  });
+  const byRow = new Map(rows);
+  const n = Math.ceil(catchment / (CELL.lat * M_PER_DEG_LAT));
+  for (const { longitude: lng, latitude: lat } of stores) {
+    const cy = cellOf(lng, lat)[1];
+    for (let y = cy - n; y <= cy + n; y++) {
+      const row = byRow.get(y);
+      const dy = Math.abs(centerOf([0, y]).lat - lat) * M_PER_DEG_LAT;
+      if (!row || dy > catchment) continue;
+      const dLng = halfWidth(catchment, dy) / mPerDegLng(lat);
+      const start = countBelow(row.xs, Math.ceil((lng - dLng) / CELL.lng - 0.5));
+      const end = countBelow(row.xs, Math.floor((lng + dLng) / CELL.lng - 0.5) + 1);
+      if (start >= end) continue;
+      row.changes[start] += 1;
+      if (end < row.changes.length) row.changes[end] -= 1;
+    }
+  }
+  const counts = new Map(
+    rows.map(([y, { xs, changes }]) => {
+      const totals = runningTotals(changes);
+      return [y, new Map(xs.map((x, i) => [x, totals[i + 1]]))];
+    }),
+  );
+  return ([cx, cy]: Cell): number => counts.get(cy)?.get(cx) ?? 0;
 };
 
 /**
@@ -207,9 +315,10 @@ export const rankSaturation = (
   demand: Map<string, number | null>,
   stores: Store[],
 ): SaturationMesh[] => {
-  const measure = measureOf(catchment, nationalPerStore, demand, stores);
-  return targets
-    .filter((c) => demand.has(meshCode(c, 250)))
+  const listed = targets.filter((c) => demand.has(meshCode(c, 250)));
+  const demandOf = demandAround(catchment, demand);
+  const storesOf = storesAround(catchment, listed, stores);
+  return listed
     .map((c) => {
       const at = centerOf(c);
       return {
@@ -217,7 +326,7 @@ export const rankSaturation = (
         mesh_code: meshCode(c, 250),
         latitude: round(at.lat, 6),
         longitude: round(at.lng, 6),
-        ...measure(at),
+        ...valueOf(demandOf(c), storesOf(c), nationalPerStore),
       };
     })
     .filter((m) => m.demand >= minDemand)

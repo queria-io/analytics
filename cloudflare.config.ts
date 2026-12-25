@@ -25,7 +25,8 @@ const observability = {
 export default defineConfig(({ mode }) => {
   switch (mode) {
     // stg のキーの照合は queria-api-keys-stg。
-    // データは本番と同じ data.queria.io の公開データセットを読むだけ。workers.dev と preview URL は出さない (入口は stg のドメインだけ)
+    // 経路タイルは本番と同じ data.queria.io の公開データセットを読む。250m メッシュなどの表は、pnpm index:stg が R2 に置いた
+    // 索引 (sdb.config.ts) を INDEX から読む。workers.dev と preview URL は出さない (入口は stg のドメインだけ)
     case "stg":
       return {
         worker: {
@@ -40,6 +41,7 @@ export default defineConfig(({ mode }) => {
             DATASET,
             STATS_DATASET,
             DATA_GATEWAY,
+            INDEX: bindings.r2({ name: "analytics-tables-stg" }),
             KEYS: bindings.worker({ worker: "queria-api-keys-stg" }),
           },
         },

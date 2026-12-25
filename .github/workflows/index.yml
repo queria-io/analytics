@@ -1,0 +1,36 @@
+name: Index
+
+# area_profile の表から索引を作って analytics-tables-stg に置き、stg の API が読むバージョンを切り替える (sdb.config.ts)
+on:
+  schedule:
+    # 毎月 5 日 05:00 JST。area_profile の毎月 4 日 05:00 の更新 (長くて 6 時間) の後
+    - cron: "0 20 4 * *"
+  workflow_dispatch:
+
+concurrency:
+  group: index
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  index:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm index:stg
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      # 列の型や null の有無が変わると別の索引になり、デプロイ済みの Worker は前の索引を読み続ける
+      - name: Check that the Worker reads this index
+        run: git diff --exit-code src/sdb.generated.ts

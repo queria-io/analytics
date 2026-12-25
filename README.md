@@ -17,12 +17,12 @@ API キーは [queria.io](https://queria.io/settings/developer-keys) で発行�
 
 ### 範囲の中の値（/v1/stats）
 
-人口と世帯は Queria の `area_profile` データセットの `profile.indicators_by_mesh_250m`（250m メッシュごとに 1 行）を、範囲が重なる面積の割合で按分して合計します。メッシュの中では人が一様に住んでいると仮定しています。`stats` はカンマ区切りで複数指定でき、付けても 1 回として扱います。
+人口と世帯は Queria の `area_profile` データセットの `profile.indicators_by_mesh_250m`（250m メッシュごとに 1 行、令和2年国勢調査の公表値）を合計します。範囲に丸ごと入るメッシュは値をそのまま足します。範囲の端のメッシュは、住宅のある位置に合わせて按分します。メッシュを縦横 4 つずつの 16 マス（約 62.5m）に分け、マスごとの建物の推計人口の割合（`building_population_share_11`〜`44`）に、範囲がマスを覆う割合を掛けて足したものが、メッシュの人口・世帯のうち範囲に入る割合です。年齢や世帯の種類にも同じ割合を使います。推計人口のある建物が無いメッシュは、重なる面積の割合で按分します。`stats` はカンマ区切りで複数指定でき、付けても 1 回として扱います。
 
 - `census`: 令和2年国勢調査の 250m メッシュ統計の人口・男女・年齢区分（15 歳未満・15〜64 歳・65 歳以上・75 歳以上・85 歳以上・95 歳以上、それぞれ男女別）・外国人人口・世帯数・世帯人員（1 人〜7 人以上）・核家族世帯・高齢単身世帯・高齢夫婦世帯・6 歳未満や 65 歳以上の世帯員のいる世帯。秘匿のメッシュは年齢や世帯の種類の内訳が無いので、内訳の合計が `population`・`households` に届かないことがあります
 - `ages`: 男女別の 5 歳階級の人口（人口ピラミッド）。0〜74 歳は 5 歳刻み、最後は 75 歳以上です。`profile.population_by_age_and_small_area`（令和2年国勢調査の町丁目）のうち、代表点が範囲に入る町丁目をまるごと合計します。按分しないので `census` の人口とは一致しません。合計した町丁目の数は `small_areas` に入り、狭い範囲では 0 になることがあります。秘匿の町丁目の人口は合算先の町丁目に含まれ、その数を `suppressed_small_areas` で返します
 - `facilities`: 範囲の中の閉店を除いた店舗・施設の件数（Queria の poi。自治体の台帳・公的な施設一覧・公式の店舗一覧・Overture Maps を突き合わせて重複を除いたもの）（全体・飲食・食料品・買い物・医療・教育）。範囲に丸ごと入るメッシュは `profile.indicators_by_mesh_250m` の件数を合計し、端のメッシュは `profile.facilities` の施設の位置が範囲に入るかで数えます。按分はしません
-- `meshes`: 重なる 250m メッシュごとのコード・割合と、按分する前のメッシュの人口・世帯・施設の件数、人口・高齢化率・施設の件数の全国・同じ都道府県・同じ市区町村の 250m メッシュの中のパーセンタイル（`percentile`）。地域メッシュの範囲外のセルは含めません。地図にメッシュを塗るときに使います
+- `meshes`: 重なる 250m メッシュごとのコード・範囲が覆う面積の割合（`share`。`census` の按分に使う割合とは違います）と、按分する前のメッシュの人口・世帯・施設の件数、人口・高齢化率・施設の件数の全国・同じ都道府県・同じ市区町村の 250m メッシュの中のパーセンタイル（`percentile`）。地域メッシュの範囲外のセルは含めません。地図にメッシュを塗るときに使います
 
 円や手で描いた範囲の中の値は `/v1/stats` で返します。`stats` を省くと `census` を返します。
 
@@ -162,7 +162,27 @@ pnpm run deploy:stg   # stg（analytics.stg.queria.io）
 
 Cloudflare の Workers Builds が、`production` ブランチへの push で本番（`queria-analytics`、https://analytics.queria.io）に、`main` への push で stg（`queria-analytics-stg`、https://analytics.stg.queria.io）にデプロイします。main に入った変更は、main → production の PR を「Create a merge commit」でマージすると本番に出ます。
 
-stg は誰でも呼べますが、stg の Queria で発行した API キーが要ります。キーは stg の Queria で照合します。データは本番と同じ data.queria.io の公開データセットを読みます。手でデプロイするときは `pnpm run deploy`（本番）か `pnpm run deploy:stg`（stg）を実行します。
+stg は誰でも呼べますが、stg の Queria で発行した API キーが要ります。キーは stg の Queria で照合します。手でデプロイするときは `pnpm run deploy`（本番）か `pnpm run deploy:stg`（stg）を実行します。
+
+### stg の表の索引
+
+経路タイルは、stg でも本番と同じ data.queria.io の公開データセットを読みます。250m メッシュ・施設・町丁目・市区町村・業種の表は、本番とセルフホストが data.queria.io の Parquet から読むのに対し、stg は R2 バケット `analytics-tables-stg` に置いた索引から読みます。索引は [static-db-builder](https://github.com/queria-io/static-db-builder) が `area_profile` データセットから作り、行をメッシュコードの順に並べます。隣り合うメッシュを 1 回の読み取りでまとめて取れます。返す値はどちらも同じです。
+
+索引の内容は [`sdb.config.ts`](sdb.config.ts)、読む処理は [`src/index-tables.ts`](src/index-tables.ts) にあります。次のコマンドで索引を作って置きます。R2 の API トークン（S3 互換）を使います。
+
+```bash
+pnpm exec cf r2 buckets create --name analytics-tables-stg --location-hint apac   # 最初の 1 回だけ
+export CLOUDFLARE_ACCOUNT_ID=…
+export R2_ACCESS_KEY_ID=…
+export R2_SECRET_ACCESS_KEY=…
+pnpm index:build   # 手元の .sdb/ に作る（約 125MB）
+pnpm index:stg     # 作って analytics-tables-stg に置き、stg が読むバージョンを切り替え、古いバージョンを消す
+```
+
+- バケットに索引が無いと、stg の `/v1/stats`・`/v1/threshold`・`/v1/saturation`・`/v1/industries` は 500 を返します。`INDEX` をバインドした Worker をデプロイする前に `pnpm index:stg` を実行します
+- バケットは Worker をデプロイする前に作ります。先にデプロイすると場所の指定なしで自動で作られ、同じ名前では後から場所を変えられません
+- 毎月 5 日 05:00（日本時間）に、GitHub Actions の「Index」が索引を作り直します。`area_profile` の毎月 4 日の更新の後です。すぐに新しいデータにするときは、「Index」を手で起動するか `pnpm index:stg` を実行します。Worker のデプロイは要らず、動いている Worker は最後の確認から 1 分たった後の要求で新しいバージョンを確かめます
+- 「Index」が最後の `src/sdb.generated.ts` の検査で失敗したときは、列の型などが変わっています。stg は前の索引を読み続けるので、`pnpm index:build` で作り直したファイルをコミットします
 
 ## ライセンス
 
