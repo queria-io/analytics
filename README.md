@@ -176,12 +176,13 @@ export CLOUDFLARE_ACCOUNT_ID=…
 export R2_ACCESS_KEY_ID=…
 export R2_SECRET_ACCESS_KEY=…
 pnpm index:build   # 手元の .sdb/ に作る（約 125MB）
-pnpm index:stg     # 作って analytics-tables-stg に置き、stg が読むバージョンを切り替える
+pnpm index:stg     # 作って analytics-tables-stg に置き、stg が読むバージョンを切り替え、古いバージョンを消す
 ```
 
 - バケットに索引が無いと、stg の `/v1/stats`・`/v1/threshold`・`/v1/saturation`・`/v1/industries` は 500 を返します。`INDEX` をバインドした Worker をデプロイする前に `pnpm index:stg` を実行します
 - バケットは Worker をデプロイする前に作ります。先にデプロイすると場所の指定なしで自動で作られ、同じ名前では後から場所を変えられません
-- `area_profile` が更新されても索引は自動では変わりません。新しいデータにするときは `pnpm index:stg` をもう一度実行します。Worker のデプロイは要らず、動いている Worker は最後の確認から 1 分たった後の要求で新しいバージョンを確かめます
+- 毎月 5 日 05:00（日本時間）に、GitHub Actions の「Index」が索引を作り直します。`area_profile` の毎月 4 日の更新の後です。すぐに新しいデータにするときは、「Index」を手で起動するか `pnpm index:stg` を実行します。Worker のデプロイは要らず、動いている Worker は最後の確認から 1 分たった後の要求で新しいバージョンを確かめます
+- 「Index」が最後の `src/sdb.generated.ts` の検査で失敗したときは、列の型などが変わっています。stg は前の索引を読み続けるので、`pnpm index:build` で作り直したファイルをコミットします
 
 ## ライセンス
 
