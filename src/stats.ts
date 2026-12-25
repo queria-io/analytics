@@ -1,6 +1,6 @@
 // 到達圏の中の人口・世帯・施設 (stats)。Queria の area_profile データセットの profile.indicators_by_mesh_250m (国勢調査の 250m メッシュ
-// ごとの人口と世帯、施設の件数) を、到達圏が重なる面積の割合 (@queria-io/routes の meshShares) で按分して合計する。
-// メッシュの中では人が一様に住んでいると仮定する。施設は按分せず、到達圏の端のメッシュだけ profile.facilities の
+// ごとの人口と世帯、施設の件数) を合計する。到達圏の端のメッシュの人口と世帯は、住宅のある位置で決めた割合
+// (cells.ts の populationShares) で按分する。施設は按分せず、到達圏の端のメッシュだけ profile.facilities の
 // 点が到達圏に入るかで数える
 import {
   cacheApiFooterCache,
@@ -23,6 +23,7 @@ import {
   AGE_LAST,
   AGE_STARTS,
   ageColumn,
+  CELL_SHARE_COLUMNS,
   CENSUS_COLUMNS,
   FACILITY_COLUMNS,
   PERCENTILE_COLUMNS,
@@ -40,6 +41,7 @@ export const CITY_TABLE = "profile.mesh_250m_by_city";
 type Column =
   | (typeof CENSUS_COLUMNS)[number]
   | (typeof FACILITY_COLUMNS)[number]
+  | (typeof CELL_SHARE_COLUMNS)[number]
   | (typeof PERCENTILE_COLUMNS)[number];
 
 export type MeshRow = { mesh_code: string } & Partial<Record<Column, number | bigint | null>>;
@@ -98,7 +100,7 @@ const sumOf = (
 const byCodeOf = (rows: MeshRow[]) => new Map(rows.map((r) => [r.mesh_code, r]));
 
 /**
- * 国勢調査の値に重なる割合を掛けて合計し、人数は整数に丸める。秘匿で内訳が NULL のメッシュは 0 として数える。
+ * 国勢調査の値に、範囲に入る割合 (populationShares) を掛けて合計し、人数は整数に丸める。秘匿で内訳が NULL のメッシュは 0 として数える。
  * meshes は人口の行がある (施設だけのメッシュを除く) メッシュの数
  */
 export const censusOf = (shares: MeshShare[], rows: MeshRow[]): Sums =>
@@ -319,7 +321,12 @@ export const fromMeshDataset = (dataset: string, origin: DataOrigin = {}): LoadM
     // 施設の点の表は facilities を求められたときだけ読む。無いバージョンでも census と meshes は返す
     const pointFiles = tableFiles(v, FACILITY_TABLE);
     const ageFiles = tableFiles(v, AGE_TABLE);
-    const meshColumns = ["mesh_code", ...CENSUS_COLUMNS, ...FACILITY_COLUMNS];
+    const meshColumns = [
+      "mesh_code",
+      ...CENSUS_COLUMNS,
+      ...FACILITY_COLUMNS,
+      ...CELL_SHARE_COLUMNS,
+    ];
     const pointColumns = ["mesh_code", "longitude", "latitude", "category"];
     return {
       version: versionName(dataset.split("/").at(-1)!, v),

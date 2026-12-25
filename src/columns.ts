@@ -43,6 +43,15 @@ export const CENSUS_COLUMNS = [
   "census_elderly_couple_households",
 ] as const;
 
+/**
+ * 250m メッシュを縦横 4 つずつに分けた 16 マス (約 62.5m) の番号。250m メッシュコードの続きと同じ付け方で、
+ * 1 桁目が 125m、2 桁目が 62.5m の位置 (1=南西 2=南東 3=北西 4=北東)
+ */
+export const CELLS = ["1", "2", "3", "4"].flatMap((a) => ["1", "2", "3", "4"].map((b) => a + b));
+
+/** マスごとの、メッシュの建物の推計人口に占める割合 (0〜1)。推計人口のある建物が無いメッシュは null */
+export const CELL_SHARE_COLUMNS = CELLS.map((c) => `building_population_share_${c}` as const);
+
 /** 按分して合計する施設の件数の列 (Queria の poi の閉店を除いた店舗・施設を 250m メッシュで数えたもの) */
 export const FACILITY_COLUMNS = [
   "facility_count",
