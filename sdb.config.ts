@@ -76,6 +76,5 @@ export default {
   host: r2({
     accountId: process.env.CLOUDFLARE_ACCOUNT_ID ?? "",
     bucket: process.env.R2_INDEX_BUCKET ?? "analytics-tables-stg",
-    latencyMs: 30,
   }),
 } satisfies Config;
