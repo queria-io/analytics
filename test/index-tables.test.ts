@@ -13,15 +13,27 @@ import {
   CELL_SHARE_COLUMNS,
   CENSUS_COLUMNS,
   FACILITY_COLUMNS,
+  FILTER_UNITS,
   PERCENTILE_COLUMNS,
 } from "../src/columns";
 import { fromIndex, type IndexFiles } from "../src/index-tables";
 
-const OUT = mkdtempSync(join(tmpdir(), "analytics-index-"));
+const OUT = process.env.INDEX_OUT ?? mkdtempSync(join(tmpdir(), "analytics-index-"));
 const [FIRST, SECOND, LAST] = ["5339452611", "5339452612", "5339452711"];
 
 const columns = (names: readonly string[], value: string) =>
   names.map((name) => `${value} as ${name}`).join(", ");
+
+/** 条件の列。本番と同じく、収録の無い所を 0 にする列は null にせず、最後の行だけ値が無い */
+const FILLED = ["flood_depth_max_m", "flood_share", "large_fill_share", "low_lying_share"];
+const conditionColumns = (unit: keyof typeof FILTER_UNITS, skip: readonly string[]) =>
+  Object.values(FILTER_UNITS[unit].columns)
+    .filter((c) => !skip.includes(c))
+    .map((c) => {
+      const type = /_code$|_level$|_distance_m$/.test(c) ? "integer" : "double";
+      return `${FILLED.includes(c) ? "coalesce(n, 0)" : "n"}::${type} as ${c}`;
+    })
+    .join(", ");
 
 /** 本番のデータセットと同じ名前と型の、小さな表 */
 const TABLES = {
@@ -30,7 +42,14 @@ const TABLES = {
     select unnest(['${FIRST}', '${SECOND}', '${LAST}']) as mesh_code, unnest([100, 10, null])::bigint as n
   ) select mesh_code, ${columns(CENSUS_COLUMNS, "n")}, ${columns(FACILITY_COLUMNS, "coalesce(n, 1)")},
     ${columns(CELL_SHARE_COLUMNS, "case when n is not null then 0.0625::double end")},
-    ${PERCENTILE_COLUMNS.map((c) => `${c === "facility_count_pct_national" ? "0.5::double" : "n / 8"} as ${c}`).join(", ")} from m`,
+    ${PERCENTILE_COLUMNS.map((c) => `${c === "facility_count_pct_national" ? "0.5::double" : "n / 8"} as ${c}`).join(", ")},
+    ${conditionColumns("mesh_250m", ["census_population", "census_households", "facility_count"])} from m`,
+  indicators_by_small_area: `with a as (
+    select unnest(['13212001001', '13212001002']) as key_code, unnest([3, null])::bigint as n
+  ) select key_code, '13212' as city_code, case when n is not null then '日野市多摩平一丁目' end as area_name,
+    n as registry_population, n as registry_households, coalesce(n, 0) as facility_count,
+    n as residential_price_median_yen_per_m2,
+    ${conditionColumns("small_area", ["registry_population", "registry_households", "facility_count", "residential_price_median_yen_per_m2"])} from a`,
   facilities: `select * replace (longitude::double as longitude, latitude::double as latitude) from (values
     ('${FIRST}', 139.5, 35.5, 'food', '76', '7671'),
     ('${FIRST}', 139.6, 35.6, null, '58', null),
@@ -114,6 +133,25 @@ describe("fromIndex", () => {
     expect(await tables.ages([LAST])).toMatchObject([{ male_0_4: null, longitude: 139.5 }]);
     expect((await tables.cityMeshes("13212")).toSorted()).toEqual([FIRST, SECOND]);
     expect(await tables.cityMeshes("99999")).toEqual([]);
+  });
+
+  it("returns the condition columns of meshes and of the small areas of a municipality", async () => {
+    const tables = await fromIndex(io)();
+    expect(await tables.conditions([FIRST, LAST])).toMatchObject([
+      { code: FIRST, population: 100, flood_depth_max: 100, use_district_code: 100 },
+      { code: LAST, population: null, flood_depth_max: 0, tsunami_depth_max: null, facilities: 1 },
+    ]);
+    const areas = await tables.smallAreaConditions("13212");
+    expect(areas).toMatchObject([
+      {
+        code: "13212001001",
+        name: "日野市多摩平一丁目",
+        population: 3,
+        nearest_station_distance: 3,
+      },
+      { code: "13212001002", name: null, population: null, nearest_station_distance: null },
+    ]);
+    expect(await tables.smallAreaConditions("99999")).toEqual([]);
   });
 
   it("returns demand, the stores of 2-digit and 4-digit industries, and the industries", async () => {

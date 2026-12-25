@@ -5,6 +5,7 @@ Queria の分析の API（`analytics.queria.io`）。利用者が決めた範囲
 - `/v1/stats`: 円・多角形・市区町村・候補地ごとの円か到達圏の中の人口・世帯・施設
 - `/v1/threshold`: 人口などが目標の値に届く到達圏の分数か円の半径（限界値商圏）
 - `/v1/saturation`: 需要に対して店・施設が少ない 250m メッシュの順位と、渡した地点ごとの同じ値
+- `/v1/filter`: 条件（浸水の深さ・用途地域・駅からの距離など）を AND・OR・NOT で組んで、合う 250m メッシュ・町丁目を返す
 - `/v1/industries`: `/v1/saturation` に渡せる業種の一覧
 
 決まった単位（地点・町丁目・市区町村・法人）の作り置きの値は [profile](https://github.com/queria-io/profile)、到達圏と所要時間そのものは [routes](https://github.com/queria-io/routes) が返します。到達圏は routes と同じ npm の `@queria-io/routes` で計算します。
@@ -112,6 +113,25 @@ curl -X POST "https://analytics.queria.io/v1/saturation" -H "Authorization: Bear
 応答は `/v1/stats` に `points` を渡したときと同じく GeoJSON の FeatureCollection で、`features` が `points` と同じ順に並びます。`geometry` は地点の Point、`properties` に `id` と `demand`・`stores`・`per_store`・`per_store_after_entry`・`national_ratio`、`rank` を返します。`rank` は需要が `min_demand` 以上の地点の中での `per_store_after_entry` の順位で、`min_demand` 未満の地点は外さずに `null` にします。`limit` は使いません。`industries`・`national`・`source` はメッシュのときと同じです。範囲指定時と同程度の読み込み量に抑えるため、地点の商圏が重なる 250m メッシュは合わせて 8,000 個までです（並べるメッシュ 4,000 個の正方形に商圏 3,000m を足して読むのと同じくらい）。
 
 東京都心（新宿駅、飲食店）で `radius=5000&catchment_radius=3000` のとき、読むメッシュは 3,090、店は 75,426 件で、data.queria.io から読んで 5.2 秒、ヒープ 48MB に収まりました。
+
+### 条件に合う地域（/v1/filter）
+
+範囲の中の 250m メッシュか町丁目から、条件に合うものをコードと値で返します。範囲は `POST /v1/stats` と同じく `area`・`center` と `radius`・`local_government_code` のどれか 1 つで渡します。
+
+```bash
+# 日野市の 250m メッシュのうち、洪水の想定浸水深が 3m 未満で、土砂災害警戒区域に重ならないもの
+curl -X POST "https://analytics.queria.io/v1/filter" -H "Authorization: Bearer $QUERIA_API_KEY" -H "Content-Type: application/json" \
+  -d '{"local_government_code":"13212","where":{"all":[{"column":"flood_depth_max","op":"<","value":3},{"column":"landslide_warning_share","op":"=","value":0}]}}'
+```
+
+- `where` は比較（`column`・`op`・`value`）か、条件を `all`（すべて）・`any`（どれか）・`not`（否定）で組んだものです。`op` は `=`・`!=`・`>`・`>=`・`<`・`<=`、`value` は数値です。比較は 20 個まで、入れ子は 4 段までです
+- `unit` は `mesh_250m`（既定）か `small_area`（町丁目）です。町丁目は `local_government_code` を渡したときだけ使えます（政令指定都市は区のコード）
+- 使える列は `/openapi.json` の `/v1/filter` の説明にあります。深さと距離は m、割合（`_share`）は 0〜1 です。250m メッシュの `population`・`households` は令和2年国勢調査、町丁目は住民基本台帳の値です。町丁目では `nearest_station_distance`（最寄り駅までの距離）と `residential_price_median`（住宅地の地価の中央値、円/m²）も使えます
+- 値の無い（元のデータが収録していない）メッシュ・町丁目の比較は不明として扱い、結果に含めません。`not` で反転しても条件に合ったことにはしません
+- 範囲の端のメッシュは、少しでも重なれば含めます。値は按分しません
+- `sort`（既定は `population`）と `order`（`asc`・`desc`、既定は `desc`）で並べ、`limit`（既定 100、1,000 まで）件ずつ返します。続きは `next_cursor` を `cursor` に渡します
+
+応答の `results` は `code`（メッシュコードか町丁目のコード）・`name`（町丁目だけ）・`population`・`households` と、条件と並べ替えに使った列の `values` です。`total` は条件に合った数です。
 
 ## セルフホスト
 

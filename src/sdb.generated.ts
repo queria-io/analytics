@@ -133,6 +133,64 @@ const columns = {
     city_code: text(),
     mesh_code: text(),
   }),
+  conditions: table({
+    code: text(),
+    population: nullable(integer()),
+    households: nullable(integer()),
+    facilities: integer(),
+    flood_depth_max: real(),
+    flood_share: real(),
+    pluvial_flood_depth_max: nullable(real()),
+    pluvial_flood_share: nullable(real()),
+    storm_surge_depth_max: nullable(real()),
+    storm_surge_share: nullable(real()),
+    tsunami_depth_max: nullable(real()),
+    tsunami_share: nullable(real()),
+    landslide_warning_share: nullable(real()),
+    landslide_special_warning_share: nullable(real()),
+    steep_slope_hazard_zone_share: nullable(real()),
+    large_fill_share: real(),
+    low_lying_share: real(),
+    liquefaction_level: nullable(integer()),
+    use_district_code: nullable(integer()),
+    floor_area_ratio: nullable(real()),
+    building_coverage_ratio: nullable(real()),
+    area_division_code: nullable(integer()),
+    residential_inducement_share: nullable(real()),
+    urban_function_inducement_share: nullable(real()),
+    nearest_evacuation_site_distance: nullable(integer()),
+  }),
+  small_area_conditions: table({
+    code: text(),
+    city_code: text(),
+    name: nullable(text()),
+    population: nullable(integer()),
+    households: nullable(integer()),
+    facilities: integer(),
+    nearest_station_distance: nullable(integer()),
+    residential_price_median: nullable(integer()),
+    flood_depth_max: real(),
+    flood_share: real(),
+    pluvial_flood_depth_max: nullable(real()),
+    pluvial_flood_share: nullable(real()),
+    storm_surge_depth_max: nullable(real()),
+    storm_surge_share: nullable(real()),
+    tsunami_depth_max: nullable(real()),
+    tsunami_share: nullable(real()),
+    landslide_warning_share: nullable(real()),
+    landslide_special_warning_share: nullable(real()),
+    steep_slope_hazard_zone_share: nullable(real()),
+    large_fill_share: real(),
+    low_lying_share: real(),
+    liquefaction_level: nullable(integer()),
+    use_district_code: nullable(integer()),
+    floor_area_ratio: nullable(real()),
+    building_coverage_ratio: nullable(real()),
+    area_division_code: nullable(integer()),
+    residential_inducement_share: nullable(real()),
+    urban_function_inducement_share: nullable(real()),
+    nearest_evacuation_site_distance: nullable(integer()),
+  }),
   industries: table({
     industry_code: text(),
     industry_name: text(),
@@ -152,6 +210,8 @@ export type Rows = {
   facilities: InferRow<typeof columns.facilities>;
   small_areas: InferRow<typeof columns.small_areas>;
   city_meshes: InferRow<typeof columns.city_meshes>;
+  conditions: InferRow<typeof columns.conditions>;
+  small_area_conditions: InferRow<typeof columns.small_area_conditions>;
   industries: InferRow<typeof columns.industries>;
 };
 
@@ -173,6 +233,12 @@ export const search = {
     city_meshes: sstable(columns.city_meshes, {
       byCity: columns.city_meshes.city_code,
     }),
+    conditions: sstable(columns.conditions, {
+      byMesh: columns.conditions.code,
+    }),
+    small_area_conditions: sstable(columns.small_area_conditions, {
+      byCity: columns.small_area_conditions.city_code,
+    }),
     industries: parquet(
       columns.industries,
       {
@@ -181,7 +247,7 @@ export const search = {
       { namespace: "industries" },
     ),
   },
-  destination: {"host":{"delivery":"versioned","maxFiles":null,"maxFile":1073741824,"range":true,"latencyMs":30},"path":"data","manifest":"manifest.json","pin":{"current":"6924ed0ddee891f9"}},
+  destination: {"host":{"delivery":"versioned","maxFiles":null,"maxFile":1073741824,"range":true,"latencyMs":30},"path":"data","manifest":"manifest.json","pin":{"current":"bd736d198ddb1126"}},
 } as const;
 
 /** Client passed to check.expect and check.answer. */
