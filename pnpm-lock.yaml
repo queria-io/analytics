@@ -24,8 +24,8 @@ importers:
         specifier: ^4.5.0
         version: 4.5.0
       static-db-builder:
-        specifier: 0.13.0
-        version: 0.13.0(@queria-io/fdl@0.32.0)
+        specifier: 0.16.0
+        version: 0.16.0(@queria-io/fdl@0.32.0)
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -1159,15 +1159,19 @@ packages:
   stackback@0.0.2:
     resolution: {integrity: sha512-1XMJE5fQo1jGH6Y/7ebnwPOBEkIEnT4QF32d5R1+VXdXveM0IBMJt8zfaxX1P3QhVwrYe+576+jkANtSS2mBbw==}
 
-  static-db-builder@0.13.0:
-    resolution: {integrity: sha512-VJAmCwaN8SLY19iVrzsJO1+MfCTXK3xTHCFKfk7DpYnimx1TxSup3WLq+KVFAAFobkSmdLZeT28Ypdz5xgF4eA==}
+  static-db-builder@0.16.0:
+    resolution: {integrity: sha512-/YIrVQ8cF03Q0QUCe9FBmVgCGPIZEGCVBIkqE4Zic3bZkMM+u3hjDJRaZFZQycntyKzK9P/H/032wUtFU5nZ2w==}
+    engines: {node: '>=22.18'}
     hasBin: true
     peerDependencies:
+      '@journeyapps/wa-sqlite': ^2.0.11
       '@queria-io/fdl': ^0.32.0
       kuromojin: ^3.1.0
       pagefind: ^1.6.0
       squirreling: 0.17.17
     peerDependenciesMeta:
+      '@journeyapps/wa-sqlite':
+        optional: true
       '@queria-io/fdl':
         optional: true
       kuromojin:
@@ -2216,7 +2220,7 @@ snapshots:
 
   stackback@0.0.2: {}
 
-  static-db-builder@0.13.0(@queria-io/fdl@0.32.0):
+  static-db-builder@0.16.0(@queria-io/fdl@0.32.0):
     dependencies:
       '@duckdb/node-api': 2.0.0-r.1
       aws4fetch: 1.0.20
