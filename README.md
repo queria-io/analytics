@@ -24,11 +24,15 @@ API キーは [queria.io](https://queria.io/settings/developer-keys) で発行�
 - `facilities`: 範囲の中の閉店を除いた店舗・施設の件数（Queria の poi。自治体の台帳・公的な施設一覧・公式の店舗一覧・Overture Maps を突き合わせて重複を除いたもの）（全体・飲食・食料品・買い物・医療・教育）。範囲に丸ごと入るメッシュは `profile.indicators_by_mesh_250m` の件数を合計し、端のメッシュは `profile.facilities` の施設の位置が範囲に入るかで数えます。按分はしません
 - `meshes`: 重なる 250m メッシュごとのコード・範囲が覆う面積の割合（`share`。`census` の按分に使う割合とは違います）と、按分する前のメッシュの人口・世帯・施設の件数、人口・高齢化率・施設の件数の全国・同じ都道府県・同じ市区町村の 250m メッシュの中のパーセンタイル（`percentile`）。地域メッシュの範囲外のセルは含めません。地図にメッシュを塗るときに使います
 
+`year` を渡すと、その年の 1 月 1 日の推計人口を `stats.estimates` に入れます。総数・15 歳未満・15〜64 歳・65 歳以上・75 歳以上の人口です。`census` は `year` を渡しても令和2年国勢調査の値のままです。推計は Queria の `population_estimates` データセットの `current_population.population_by_mesh_250m` を合計します。国勢調査の人口に、その後の住民基本台帳の増減を反映し、2020 年の建物の推計人口の割合で 250m メッシュに分けた値で、公表値ではありません。端のメッシュは `census` と同じ割合で按分します。町丁目の中で住宅が増えた場所は反映されないので、狭い範囲では実際と大きくずれることがあります。推計の無い年は 400 `invalid_request` を返します。`area`・`center`・`local_government_code`・`points` のどれとも一緒に使えます。
+
 円や手で描いた範囲の中の値は `/v1/stats` で返します。`stats` を省くと `census` を返します。
 
 ```bash
 # 中心から半径 1km の円
 curl -H "Authorization: Bearer $QUERIA_API_KEY" "https://analytics.queria.io/v1/stats?latitude=35.6713&longitude=139.3952&radius=1000&stats=census,facilities"
+# 令和2年国勢調査の人口と、2026 年 1 月 1 日の推計人口
+curl -H "Authorization: Bearer $QUERIA_API_KEY" "https://analytics.queria.io/v1/stats?latitude=35.6713&longitude=139.3952&radius=1000&year=2026"
 # GeoJSON の Polygon か MultiPolygon（Feature に包んでもよい）
 curl -X POST "https://analytics.queria.io/v1/stats" -H "Authorization: Bearer $QUERIA_API_KEY" -H "Content-Type: application/json" \
   -d '{"area":{"type":"Polygon","coordinates":[[[139.38,35.66],[139.40,35.66],[139.40,35.68],[139.38,35.68],[139.38,35.66]]]},"stats":["census","meshes"]}'
@@ -142,6 +146,7 @@ pnpm self-host
 
 - `pnpm mirror` は [`fdl mirror`](https://fdl.queria.io/reference/cli#fdl-mirror) で、経路タイル（`queria/routes`）と、250m メッシュのテーブル（`queria/area_profile`）の今のバージョンを `s3://analytics-data/datasets/<データセット>/` にコピーします。data.queria.io への要求は 1 分に 200 回までに間引くので、トークンなしの上限（IP アドレスごとに 1 分 300 回）の中でコピーできます。バケット名を変えるときは `R2_BUCKET` に入れ、`cloudflare.config.ts` の `self-host` の R2 バケット名も合わせます
 - Queria のデータは更新されます。最新のデータにするのは必要なときだけで構いません。そのときは `pnpm mirror` をもう一度実行します。コピー済みのファイルは飛ばすので、新しいファイルだけをコピーします。`pnpm mirror --prune` で、今のバージョンが使わない古いファイルをバケットから消せます
+- `/v1/stats` の `year` は、初めの設定では使えません（400 を返します）。使うときは `scripts/mirror.sh` のデータセットに `queria/population_estimates` を加え、`cloudflare.config.ts` の `self-host` の `env` に `ESTIMATES_DATASET` を加えます。このデータセットには建物ごとの推計なども入っているので、コピーは大きくなります
 - データの更新は自分で行います。その代わり、API の呼び出しに Queria への依存も料金もありません
 - 同じアカウントに routes（`routes-data`）をセルフホスト済みなら、同じバケットを指して `pnpm mirror` を共用できます。`cloudflare.config.ts` の `self-host` の R2 バケット名を `routes-data` に変えます
 - API キーの照合と回数の上限は付けていません。外に公開するときは、Cloudflare の WAF のレート制限などで上限をかけます
@@ -166,7 +171,7 @@ stg は誰でも呼べますが、stg の Queria で発行した API キーが�
 
 ### stg の表の索引
 
-経路タイルは、stg でも本番と同じ data.queria.io の公開データセットを読みます。250m メッシュ・施設・町丁目・市区町村・業種の表は、本番とセルフホストが data.queria.io の Parquet から読むのに対し、stg は R2 バケット `analytics-tables-stg` に置いた索引から読みます。索引は [static-db-builder](https://github.com/queria-io/static-db-builder) が `area_profile` データセットから作り、行をメッシュコードの順に並べます。隣り合うメッシュを 1 回の読み取りでまとめて取れます。返す値はどちらも同じです。
+経路タイルは、stg でも本番と同じ data.queria.io の公開データセットを読みます。250m メッシュ・施設・町丁目・市区町村・業種の表は、本番とセルフホストが data.queria.io の Parquet から読むのに対し、stg は R2 バケット `analytics-tables-stg` に置いた索引から読みます。索引は [static-db-builder](https://github.com/queria-io/static-db-builder) が `area_profile` データセットから作り、行をメッシュコードの順に並べます。隣り合うメッシュを 1 回の読み取りでまとめて取れます。返す値はどちらも同じです。`year` の推計人口は、stg でも data.queria.io の Parquet から読みます。
 
 索引の内容は [`sdb.config.ts`](sdb.config.ts)、読む処理は [`src/index-tables.ts`](src/index-tables.ts) にあります。次のコマンドで索引を作って置きます。R2 の API トークン（S3 互換）を使います。
 
