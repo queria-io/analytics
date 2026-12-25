@@ -2,13 +2,14 @@ import { meshCell, meshCode } from "@queria-io/routes";
 import { describe, expect, it } from "vitest";
 
 import {
+  catchmentCodes,
   cellsInside,
   cellsWithin,
   pointCodes,
   rankSaturation,
   saturationAt,
 } from "../src/saturation";
-import { circle } from "../src/area";
+import { cellOfCode, circle } from "../src/area";
 import { saturationTable } from "./fixture";
 import { makeApp } from "../src/index";
 
@@ -97,6 +98,61 @@ describe("rankSaturation", () => {
     const ranked = rankSaturation({ ...options, minDemand: 500 }, demand, stores);
 
     expect(ranked.map((m) => m.mesh_code)).not.toContain(codeAt(0, 0));
+  });
+});
+
+describe("rankSaturation over many meshes", () => {
+  // Fixed pseudo-random numbers in [0, 1)
+  const unit = (i: number) => Math.abs((Math.sin(i * 12.9898) * 43758.5453) % 1);
+  const targets = cellsWithin(CENTER, 2000);
+
+  it.each([250, 1000, 3000])("equals the count at each mesh center for %i m", (catchment) => {
+    const codes = catchmentCodes(targets, catchment);
+    const demand = new Map(
+      codes.flatMap((code, i): [string, number | null][] =>
+        i % 7 === 0 ? [] : [[code, i % 11 === 0 ? null : Math.floor(unit(i) * 2000)]],
+      ),
+    );
+    const stores = Array.from({ length: 800 }, (_, i) => ({
+      mesh_code: "",
+      longitude: CENTER.lng + (unit(i) - 0.5) * 0.12,
+      latitude: CENTER.lat + (unit(i + 5000) - 0.5) * 0.1,
+    }));
+    const options = { catchment, minDemand: 0, nationalPerStore: 250 };
+    const ranked = rankSaturation({ ...options, targets }, demand, stores);
+    const centers = ranked.map((m) => {
+      const [x, y] = cellOfCode(m.mesh_code);
+      return { lng: (x + 0.5) * cell.lng, lat: (y + 0.5) * cell.lat };
+    });
+    const values = saturationAt(centers, options, demand, stores);
+
+    expect(ranked).toHaveLength(targets.filter((c) => demand.has(meshCode(c, 250))).length);
+    expect(ranked).toEqual(ranked.map((m, i) => ({ ...m, ...values[i], rank: m.rank })));
+    expect(new Set(ranked.map((m) => m.stores)).size).toBeGreaterThan(1);
+  });
+
+  it("reads the same meshes as the catchments of the mesh centers", () => {
+    const centers = targets.map(([x, y]) => ({
+      lng: (x + 0.5) * cell.lng,
+      lat: (y + 0.5) * cell.lat,
+    }));
+    const codes = catchmentCodes(targets, 1000);
+
+    expect(new Set(codes).size).toBe(codes.length);
+    expect(codes.toSorted()).toEqual(pointCodes(centers, 1000).toSorted());
+  });
+
+  it("handles targets far apart", () => {
+    const islands = [CENTER, { lng: 153.98, lat: 24.28 }].flatMap((p) => cellsWithin(p, 300));
+    const demand = new Map(catchmentCodes(islands, 500).map((code) => [code, 10]));
+
+    expect(
+      rankSaturation(
+        { targets: islands, catchment: 500, minDemand: 0, nationalPerStore: null },
+        demand,
+        [],
+      ),
+    ).toHaveLength(islands.length);
   });
 });
 
