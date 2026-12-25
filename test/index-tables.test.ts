@@ -93,7 +93,10 @@ const io: IndexFiles = {
       new TextEncoder().encode(JSON.stringify(value)).buffer as ArrayBuffer;
     const manifest = JSON.parse(await readFile(join(OUT, "data/manifest.json"), "utf8"));
     if (path.startsWith("current/"))
-      return encode({ versions: [{ version: manifest.version, revision, percent: 100 }] });
+      return encode({
+        format: 1,
+        versions: [{ sourceVersion: manifest.sourceVersion, revision, percent: 100 }],
+      });
     if (path.endsWith("manifest.json")) return encode({ ...manifest, revision });
     return new Uint8Array(await readFile(local(path))).buffer;
   },

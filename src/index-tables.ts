@@ -31,8 +31,8 @@ type Client = Awaited<ReturnType<typeof connect>>;
 type Opened = Required<MeshTable> & SaturationTable;
 
 /** データセットのバージョンの名前 (src/api/dataset.ts の versionName と同じ形) */
-const versionOf = ({ version, created_at }: Manifest): string =>
-  `area_profile-${created_at?.slice(0, 10).replaceAll("-", "")}-${version.slice(0, 8)}`;
+const versionOf = ({ sourceVersion, sourceCreatedAt }: Manifest): string =>
+  `area_profile-${sourceCreatedAt?.slice(0, 10).replaceAll("-", "")}-${sourceVersion.slice(0, 8)}`;
 
 const tablesOf = (db: Client, version: string): Opened => ({
   version,
