@@ -41,7 +41,7 @@ export default defineConfig(({ mode }) => {
             DATASET,
             STATS_DATASET,
             DATA_GATEWAY,
-            INDEX: bindings.r2({ name: "analytics-index-stg" }),
+            INDEX: bindings.r2({ name: "analytics-tables-stg" }),
             KEYS: bindings.worker({ worker: "queria-api-keys-stg" }),
           },
         },
