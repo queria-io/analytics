@@ -312,7 +312,7 @@ export const readRows = async <T extends object>(
   return (await Promise.all(parts)).flat();
 };
 
-/** Queria のデータセットの refs/heads/main が指すバージョンの profile.indicators_by_mesh_250m と profile.facilities を読む */
+/** Queria のデータセットの最新のバージョンの profile.indicators_by_mesh_250m と profile.facilities を読む */
 export const fromMeshDataset = (dataset: string, origin: DataOrigin = {}): LoadMeshes => {
   const store = datasetStore(dataset, origin);
   const followed = follow(store, (v: Version): MeshTable => {

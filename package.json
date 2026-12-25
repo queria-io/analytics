@@ -19,11 +19,11 @@
   },
   "dependencies": {
     "@hono/zod-openapi": "^1.6.3",
-    "@queria-io/fdl": "^0.32.0",
+    "@queria-io/fdl": "^0.33.0",
     "@queria-io/routes": "^0.4.0",
     "hono": "^4.13.14",
     "pmtiles": "^4.5.0",
-    "static-db-builder": "0.8.0",
+    "static-db-builder": "github:queria-io/static-db-builder#7b32eaca82c2f2744bef2aa5e838bba34e7739a6",
     "zod": "^4.6.7"
   },
   "devDependencies": {

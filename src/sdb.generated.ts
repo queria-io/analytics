@@ -181,7 +181,7 @@ export const search = {
       { namespace: "industries" },
     ),
   },
-  destination: {"host":{"delivery":"versioned","maxFiles":null,"maxFile":1073741824,"range":true,"latencyMs":30},"path":"data","manifest":"manifest.json","pin":{"current":"6924ed0ddee891f9"}},
+  destination: {"host":{"delivery":"versioned","maxFiles":null,"maxFile":1073741824,"range":true},"path":"data","manifest":"manifest.json","pin":{"current":"6924ed0ddee891f9"}},
 } as const;
 
 /** Client passed to check.expect and check.answer. */
