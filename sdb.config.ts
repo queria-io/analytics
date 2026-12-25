@@ -9,6 +9,7 @@ import { views } from "static-db-builder/source/views";
 
 import {
   AGE_COLUMNS,
+  CELL_SHARE_COLUMNS,
   CENSUS_COLUMNS,
   DEMAND_COLUMNS,
   DEMANDS,
@@ -29,6 +30,7 @@ export const withTables = (source: SourcePlugin) =>
     meshes: select(MESHES, [
       "mesh_code",
       ...integers([...CENSUS_COLUMNS, ...FACILITY_COLUMNS]),
+      ...CELL_SHARE_COLUMNS,
       ...PERCENTILE_COLUMNS,
     ]),
     // /v1/saturation は需要の列だけを広く読むので、分けて置く

@@ -8,7 +8,13 @@ import { buildProject, describeSource } from "static-db-builder/build";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import config, { withTables } from "../sdb.config";
-import { AGE_COLUMNS, CENSUS_COLUMNS, FACILITY_COLUMNS, PERCENTILE_COLUMNS } from "../src/columns";
+import {
+  AGE_COLUMNS,
+  CELL_SHARE_COLUMNS,
+  CENSUS_COLUMNS,
+  FACILITY_COLUMNS,
+  PERCENTILE_COLUMNS,
+} from "../src/columns";
 import { fromIndex, type IndexFiles } from "../src/index-tables";
 
 const OUT = mkdtempSync(join(tmpdir(), "analytics-index-"));
@@ -23,6 +29,7 @@ const TABLES = {
   indicators_by_mesh_250m: `with m as (
     select unnest(['${FIRST}', '${SECOND}', '${LAST}']) as mesh_code, unnest([100, 10, null])::bigint as n
   ) select mesh_code, ${columns(CENSUS_COLUMNS, "n")}, ${columns(FACILITY_COLUMNS, "coalesce(n, 1)")},
+    ${columns(CELL_SHARE_COLUMNS, "case when n is not null then 0.0625::double end")},
     ${PERCENTILE_COLUMNS.map((c) => `${c === "facility_count_pct_national" ? "0.5::double" : "n / 8"} as ${c}`).join(", ")} from m`,
   facilities: `select * replace (longitude::double as longitude, latitude::double as latitude) from (values
     ('${FIRST}', 139.5, 35.5, 'food', '76', '7671'),
@@ -99,6 +106,7 @@ describe("fromIndex", () => {
       [FIRST, 100, 100],
       [LAST, null, 1],
     ]);
+    expect(rows.map((r) => r.building_population_share_11)).toEqual([0.0625, null]);
     expect(rows[0].census_population_pct_national).toBe(12.5);
     expect(await tables.rows([])).toEqual([]);
     expect(await tables.points([LAST])).toHaveLength(2);
