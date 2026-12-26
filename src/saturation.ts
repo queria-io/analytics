@@ -370,7 +370,7 @@ export const saturationAt = (
 
 const num = (v: unknown) => (v == null ? null : Number(v));
 
-/** Queria のデータセットの refs/heads/main が指すバージョンの、/v1/saturation が読む 3 つの表 */
+/** Queria のデータセットの最新のバージョンの、/v1/saturation が読む 3 つの表 */
 export const fromSaturationDataset = (dataset: string, origin: DataOrigin = {}): LoadSaturation => {
   const store = datasetStore(dataset, origin);
   const followed = follow(store, (v: Version): SaturationTable => {

@@ -1,6 +1,6 @@
-// 経路タイルの置き場。Queria の routes データセット (FDL のリポジトリ) の refs/heads/main が指すバージョンの
+// 経路タイルの置き場。Queria の routes データセットの最新のバージョンの
 // tilesets.tilesets (アーカイブごとに name とアセットの sha256) を読み、PMTiles をアセットから HTTP の Range で読む。
-// 経路タイルを作り直して main が進めば、デプロイなしで読む先が切り替わる
+// 経路タイルの新しいバージョンが公開されれば、デプロイなしで読む先が切り替わる
 import {
   assetSource,
   type DataOrigin,
@@ -47,8 +47,8 @@ const archives = async (store: Store, v: Version): Promise<Map<string, string>> 
 };
 
 /**
- * データセット (handle/name) の main を開き、移動手段の道路網を返す関数を作る。開いたバージョンと
- * アーカイブの一覧は覚えておき、waitUntil で refs を読み直す
+ * データセット (handle/name) の最新のバージョンを開き、移動手段の道路網を返す関数を作る。開いたバージョンと
+ * アーカイブの一覧は覚えておき、waitUntil でバージョンの一覧を読み直す
  */
 export const fromDataset = (
   dataset: string,

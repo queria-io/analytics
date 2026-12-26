@@ -1,4 +1,4 @@
-// Reading a Queria dataset (an FDL repository) by name. Workers never read R2 with the dataset's storage key:
+// Reading a Queria dataset (published with FDL v2) by name. Workers never read R2 with the dataset's storage key:
 // in production they read data.queria.io through the data-gateway service binding (entrypoint Internal),
 // in pnpm dev the public URL, and when self-hosted a copy in their own R2 bucket under datasets/<dataset>/.
 import { type HttpOptions, httpStore, r2Store, type Store, type Version } from "@queria-io/fdl";
@@ -43,17 +43,18 @@ export const datasetStore = (dataset: string, origin: DataOrigin): Store => {
   };
 };
 
-/** Objects that never change once written: data files and version files. refs and expired.json change */
+/**
+ * Objects that never change once written: data files and assets. The version list changes with each version,
+ * and a version's manifest (commits/) is replaced when the version is withdrawn
+ */
 export const immutable = (key: string): boolean =>
-  key.endsWith(".parquet") ||
-  key.startsWith("assets/") ||
-  (key.startsWith("versions/") && !key.endsWith("/expired.json"));
+  key.endsWith(".parquet") || key.startsWith("assets/");
 
 /** How long immutable objects stay in the colo: one day, as on data.queria.io (freezing or making a dataset private reaches readers within it) */
 const IMMUTABLE_TTL = 86_400;
-/** How long objects that change (refs, fdl.json, expired.json) stay: a moved ref is read at most this late */
+/** How long the version list and manifests stay: a new or withdrawn version is noticed at most this late */
 const MUTABLE_TTL = 60;
-/** Marks a kept answer that the object does not exist (expired.json usually does not) */
+/** Marks a kept answer that the object does not exist */
 const MISSING = "x-fdl-missing";
 /** Bytes that were put, so that a body cut short while it was written is told apart */
 const SIZE = "x-size";
@@ -71,7 +72,7 @@ const matched = async (
 
 /**
  * Keeps what the store reads in the colo's Cache API, so cold isolates do not fetch it again.
- * Immutable objects stay a day; objects that change, and the fact that one is missing, stay 60 seconds.
+ * Data files stay a day; the version list, manifests, and the fact that one is missing stay 60 seconds.
  * The cache only saves reads: a failed match reads the store, a failed put is ignored. Sizes are not kept
  */
 export const cachedStore = (
@@ -99,11 +100,7 @@ export const cachedStore = (
       const hit = await matched(cache, at);
       if (hit !== undefined) return hit && new TextDecoder().decode(hit);
       const text = await store.text(key);
-      const body = text === null ? null : new TextEncoder().encode(text);
-      // A missing immutable object is not written yet or a wrong key: do not keep it, read again next time
-      if (immutable(key)) {
-        if (body !== null) await put(at, IMMUTABLE_TTL, body);
-      } else await put(at, MUTABLE_TTL, body);
+      await put(at, MUTABLE_TTL, text === null ? null : new TextEncoder().encode(text));
       return text;
     },
     size: (key) => store.size(key),
@@ -159,10 +156,9 @@ export const assetSource = (
   },
 });
 
-/** The version name in answers: <name>-<date>-<first 8 of the id> */
+/** The version name in answers: <name>-<date>-<first 8 of the commit> */
 export const versionName = (name: string, v: Version): string =>
-  `${name}-${v.record.created_at.slice(0, 10).replaceAll("-", "")}-${v.record.id.slice(0, 8)}`;
+  `${name}-${v.created.slice(0, 10).replaceAll("-", "")}-${v.commit.slice(0, 8)}`;
 
-/** The version to read, from the API's DATA_VERSION setting. Unset follows refs/heads/main */
-export const revOf = (env: { DATA_VERSION?: string }): string =>
-  env.DATA_VERSION || "refs/heads/main";
+/** The version to read, from the API's DATA_VERSION setting: a number, a range such as "^2", or a commit. Unset follows the latest */
+export const revOf = (env: { DATA_VERSION?: string }): string => env.DATA_VERSION || "latest";
