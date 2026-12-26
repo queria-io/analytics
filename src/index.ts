@@ -2000,6 +2000,7 @@ export const makeApp = (
   const methodNotAllowed = (allow: string) => () =>
     reject("method_not_allowed", `Use ${allow}`, { Allow: allow });
   app.all("/v1/stats", methodNotAllowed("GET, POST"));
+  app.all("/v1/filter", methodNotAllowed("POST"));
   app.all("/v1/threshold", methodNotAllowed("GET"));
   app.all("/v1/industries", methodNotAllowed("GET"));
   app.all("/v1/saturation", methodNotAllowed("GET, POST"));
