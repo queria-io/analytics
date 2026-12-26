@@ -14,6 +14,7 @@ import {
   DEMAND_COLUMNS,
   DEMANDS,
   FACILITY_COLUMNS,
+  FILTER_UNITS,
   PERCENTILE_COLUMNS,
 } from "./src/columns.ts";
 
@@ -23,6 +24,19 @@ const select = (table: string, columns: readonly string[]) =>
   `select ${columns.join(", ")} from ${table}`;
 
 const MESHES = "indicators_by_mesh_250m";
+
+/** /v1/filter が読む列。条件の名前で置き、人数と件数は INTEGER にする */
+const conditions = (unit: keyof typeof FILTER_UNITS, lead: readonly string[]) => {
+  const { table, code, columns } = FILTER_UNITS[unit];
+  const counts = new Set(["population", "households", "facilities", "residential_price_median"]);
+  return select(table, [
+    `${code} as code`,
+    ...lead,
+    ...Object.entries(columns).map(
+      ([name, column]) => `${column}${counts.has(name) ? "::integer" : ""} as ${name}`,
+    ),
+  ]);
+};
 
 /** area_profile の表から、API が読む列だけの表を作る。テストは手元の表を渡す */
 export const withTables = (source: SourcePlugin) =>
@@ -51,6 +65,8 @@ export const withTables = (source: SourcePlugin) =>
       "age_unknown",
     ]),
     city_meshes: select("mesh_250m_by_city", ["city_code", "mesh_code"]),
+    conditions: conditions("mesh_250m", []),
+    small_area_conditions: conditions("small_area", ["city_code", "area_name as name"]),
     industries: select("indicators_by_industry", [
       "industry_code",
       "industry_name",
@@ -71,6 +87,8 @@ export default {
     facilities: { byMesh: exact("mesh_code") },
     small_areas: { byMesh: exact("mesh_250m_code") },
     city_meshes: { byCity: exact("city_code") },
+    conditions: { byMesh: exact("code") },
+    small_area_conditions: { byCity: exact("city_code") },
     industries: { all: all({ order: ["industry_code"] }) },
   },
   host: r2({

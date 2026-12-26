@@ -35,7 +35,14 @@ import {
 } from "./area";
 import { memoryBudget } from "./budget";
 import { populationShares } from "./cells";
-import { CENSUS_COLUMNS, DEMANDS, FACILITY_COLUMNS } from "./columns";
+import {
+  CENSUS_COLUMNS,
+  type ConditionRow,
+  DEMANDS,
+  FACILITY_COLUMNS,
+  FILTER_UNITS,
+} from "./columns";
+import { comparisons, type Condition, FILTER_LIMITS, filterRows, invalid, OPS } from "./filter";
 import {
   catchmentCodes,
   cellsInside,
@@ -101,6 +108,14 @@ const FACILITY_ATTRIBUTION = [
   "© Overture Maps Foundation",
   "© OpenStreetMap contributors",
 ];
+
+const CONDITION_ATTRIBUTION = [
+  "出典: 国土交通省「国土数値情報」(浸水想定区域・土砂災害警戒区域・急傾斜地崩壊危険区域・大規模盛土造成地・凹地・駅別乗降客数)・「都市計画決定GISデータ」・「不動産情報ライブラリ」",
+  "出典: 国土地理院「指定緊急避難場所データ」",
+];
+const REGISTRY_ATTRIBUTION = ["出典: 市区町村が公表する住民基本台帳の町丁目別の人口・世帯数"];
+/** /v1/filter が 1 回に返す件数 */
+export const FILTER_PAGE = { default: 100, max: 1000 } as const;
 
 /** stats に指定できるもの。カンマで区切って複数指定できる */
 const STATS = ["census", "ages", "facilities", "meshes"] as const;
@@ -814,6 +829,7 @@ export const makeApp = (
         polygon: MultiPolygon;
         /** 市区町村のときのメッシュ */
         cells?: Cell[];
+        codes?: string[];
         properties: {
           center?: { latitude: number; longitude: number };
           radius?: number;
@@ -860,6 +876,7 @@ export const makeApp = (
     return {
       polygon: meshSquares(codes),
       cells: codes.map(cellOfCode),
+      codes,
       properties: { local_government_code },
     };
   };
@@ -1060,6 +1077,178 @@ export const makeApp = (
         `points: pass at most ${Math.floor(POINTS_LIMITS[iso.mode] / share)} points for ${iso.minutes}-minute isochrones in ${iso.mode} mode`,
       );
     return pointsStats(c, points, { isochrone: iso }, stats, geometry, { industry, year });
+  });
+
+  const Comparison = z
+    .object({
+      column: z.string().openapi({ example: "flood_depth_max" }),
+      op: z.enum(OPS),
+      value: z.number(),
+    })
+    .strict();
+  const Where: z.ZodType<Condition> = z
+    .lazy(() =>
+      z.union([
+        Comparison,
+        z.object({ all: z.array(Where).min(1) }).strict(),
+        z.object({ any: z.array(Where).min(1) }).strict(),
+        z.object({ not: Where }).strict(),
+      ]),
+    )
+    .openapi("FilterCondition", {
+      description: `比較 (column・op・value) か、条件を all (すべて)・any (どれか)・not (否定) で組んだもの。比較は ${FILTER_LIMITS.comparisons} 個まで、入れ子は ${FILTER_LIMITS.depth} 段まで。値の無い (元のデータが収録していない) メッシュ・町丁目の比較は不明として扱い、not で反転しても条件に合ったことにはしない`,
+    });
+
+  const FilterRequest = AreaRequest.extend({
+    unit: z.enum(["mesh_250m", "small_area"]).default("mesh_250m").openapi({
+      description:
+        "返す単位。mesh_250m は範囲に重なる 250m メッシュ、small_area は市区町村の町丁目 (local_government_code のときだけ。政令指定都市は区のコードを渡す)",
+    }),
+    where: Where,
+    sort: z.string().default("population").openapi({
+      description: "並べ替えに使う列。条件に使える列から選ぶ。値の無いものは最後に並べる",
+    }),
+    order: z.enum(["asc", "desc"]).default("desc"),
+    limit: z.number().int().min(1).max(FILTER_PAGE.max).default(FILTER_PAGE.default),
+    cursor: z
+      .string()
+      .regex(/^\d+$/)
+      .optional()
+      .openapi({ description: "前の応答の next_cursor。続きを返す" }),
+  }).openapi("FilterRequest");
+
+  const FilterResult = z
+    .object({
+      unit: z.enum(["mesh_250m", "small_area"]),
+      center: Point.optional(),
+      radius: z.number().optional(),
+      local_government_code: z.string().optional(),
+      total: z.number().int().openapi({ description: "条件に合ったメッシュ・町丁目の数" }),
+      results: z.array(
+        z.object({
+          code: z.string().openapi({
+            description:
+              "250m メッシュコードか小地域コード。地図の境界のタイルを同じコードで塗れる",
+          }),
+          name: z.string().nullable().optional().openapi({ description: "町丁目の名前" }),
+          population: z.number().nullable(),
+          households: z.number().nullable(),
+          values: z
+            .record(z.string(), z.number().nullable())
+            .openapi({ description: "条件と並べ替えに使った列の値" }),
+        }),
+      ),
+      next_cursor: z.string().nullable(),
+      source: Source,
+    })
+    .openapi("FilterResult");
+
+  const filterRoute = createRoute({
+    method: "post",
+    path: "/v1/filter",
+    summary: "条件に合う 250m メッシュ・町丁目",
+    description: [
+      "範囲 (area・center と radius・local_government_code のどれか) の中の 250m メッシュか町丁目から、条件に合うものをコードと値で返す。",
+      `条件に使える列。250m メッシュ: ${Object.keys(FILTER_UNITS.mesh_250m.columns).join("・")}。町丁目はこれに加えて ${Object.keys(
+        FILTER_UNITS.small_area.columns,
+      )
+        .filter((name) => !(name in FILTER_UNITS.mesh_250m.columns))
+        .join("・")}。`,
+      "深さと距離は m、割合 (_share) は 0〜1。250m メッシュの population・households は令和2年国勢調査、町丁目は住民基本台帳。",
+      "範囲の端のメッシュは、少しでも重なれば含める。値は按分しない。",
+    ].join(""),
+    request: {
+      body: { content: { "application/json": { schema: FilterRequest } }, required: true },
+    },
+    responses: {
+      ...statsResponses,
+      200: {
+        content: { "application/json": { schema: FilterResult } },
+        description: "条件に合ったメッシュ・町丁目",
+      },
+    },
+  });
+
+  app.openapi(filterRoute, async (c) => {
+    const { unit, where, sort, order, limit, cursor, ...input } = c.req.valid("json");
+    const names = Object.keys(FILTER_UNITS[unit].columns);
+    const reason =
+      invalid(where, Object.fromEntries(names.map((name) => [name, "number" as const]))) ??
+      (names.includes(sort) ? null : `Unknown column: ${sort}`);
+    if (reason) return bad(c, `where: ${reason}`);
+    const notFound = (message: string) =>
+      c.json({ error: { code: "not_found" as const, message } }, 404, {
+        "Cache-Control": "no-store",
+      });
+    const table = await loadStats(c.env, waitUntilOf(c)).catch(unavailable);
+    const read = async (): Promise<
+      { rows: ConditionRow[]; properties: object } | { error: string; notFound?: boolean }
+    > => {
+      if (unit === "small_area") {
+        const { local_government_code, area, center, radius } = input;
+        if (!local_government_code || area || center || radius !== undefined)
+          return { error: "unit: small_area takes local_government_code only" };
+        if (!table.smallAreaConditions) throw new Unavailable("cannot read the small area table");
+        const rows = await table
+          .smallAreaConditions(local_government_code.slice(0, 5))
+          .catch(unavailable);
+        return rows.length
+          ? { rows, properties: { local_government_code } }
+          : {
+              error: `local_government_code: no small areas found for ${local_government_code}`,
+              notFound: true,
+            };
+      }
+      const found = await areaOf(c.env, input, waitUntilOf(c));
+      if ("error" in found) return found;
+      if (!table.conditions) throw new Unavailable("cannot read the 250m mesh table");
+      const codes = found.codes ?? sharesOf(found.polygon).map((s) => s.code);
+      return {
+        rows: await table.conditions(codes).catch(unavailable),
+        properties: found.properties,
+      };
+    };
+    const found = await read();
+    if ("error" in found) return found.notFound ? notFound(found.error) : bad(c, found.error);
+    const sign = order === "asc" ? 1 : -1;
+    const number = (row: ConditionRow, name: string) => {
+      const value = row[name];
+      return typeof value === "number" ? value : null;
+    };
+    const matched = filterRows(where, found.rows).toSorted((a, b) => {
+      const [x, y] = [number(a, sort), number(b, sort)];
+      if (x === null || y === null)
+        return x === y ? a.code.localeCompare(b.code) : x === null ? 1 : -1;
+      return sign * (x - y) || a.code.localeCompare(b.code);
+    });
+    const offset = Number(cursor ?? 0);
+    const used = [...new Set([...comparisons(where).map((x) => x.column), sort])];
+    return c.json(
+      {
+        unit,
+        ...found.properties,
+        total: matched.length,
+        results: matched.slice(offset, offset + limit).map((row) => ({
+          code: row.code,
+          ...(unit === "small_area" && { name: row.name ?? null }),
+          population: number(row, "population"),
+          households: number(row, "households"),
+          values: Object.fromEntries(used.map((name) => [name, number(row, name)])),
+        })),
+        next_cursor: offset + limit < matched.length ? String(offset + limit) : null,
+        source: {
+          dataset: c.env.STATS_DATASET,
+          version: table.version,
+          attribution: attributionOf([
+            ...(unit === "small_area" ? REGISTRY_ATTRIBUTION : CENSUS_ATTRIBUTION.slice(0, 1)),
+            ...CONDITION_ATTRIBUTION,
+            ...FACILITY_ATTRIBUTION,
+          ]),
+        },
+      },
+      200,
+      { "Cache-Control": "no-store" },
+    );
   });
 
   const Threshold = z
