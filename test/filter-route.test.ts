@@ -132,4 +132,11 @@ describe("POST /v1/filter", () => {
     ]);
     expect(unknown.body.error.message).toContain("elevation");
   });
+
+  it("answers only POST", async () => {
+    const res = await app.request("/v1/filter", {}, env);
+
+    expect(res.status).toBe(405);
+    expect(res.headers.get("Allow")).toBe("POST");
+  });
 });

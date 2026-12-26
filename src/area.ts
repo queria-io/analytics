@@ -145,10 +145,23 @@ const inRing = (ring: Ring, [px, py]: [number, number]) =>
     return y > py !== ny > py && px < ((nx - x) * (py - y)) / (ny - y) + x ? !o : o;
   }, false);
 
+/** 点が環の辺の上にあるか */
+const onRing = (ring: Ring, [px, py]: [number, number]) =>
+  ring.some((a, i) => {
+    const b = ring[(i + 1) % ring.length];
+    return (
+      cross(a, b, [px, py]) === 0 &&
+      px >= Math.min(a[0], b[0]) &&
+      px <= Math.max(a[0], b[0]) &&
+      py >= Math.min(a[1], b[1]) &&
+      py <= Math.max(a[1], b[1])
+    );
+  });
+
 /**
  * 範囲の形の誤り。按分 (meshShares) は環の符号つき面積を足し、施設は偶奇で数えるので、多角形どうしの重なり・
  * 自己交差・外周の外の穴があると 2 つの数え方が食い違う。辺どうしが交わらないことを、外接矩形の格子に辺を振り分けて
- * 同じマスの組だけで調べ、交わらなければ穴が外周の中にあり、多角形どうしが含み合わないことを頂点 1 つで調べる
+ * 同じマスの組だけで調べ、交わらなければ穴が外周の中にあり、多角形どうしが含み合わないことを、相手の辺の上に無い点 1 つで調べる
  */
 export const shapeError = (area: MultiPolygon): string | undefined => {
   const rings = area.coordinates.flatMap((polygon, p) =>
@@ -187,17 +200,27 @@ export const shapeError = (area: MultiPolygon): string | undefined => {
         if (!adjacent(list[i], list[j]) && intersects(list[i], list[j]))
           return "area: edges intersect or overlap. Avoid overlapping polygons and self-intersecting rings";
   }
-  // 辺が交わらないので、環どうしは含むか離れているかのどちらか。頂点 1 つで調べる
+  // 辺が交わらないので、環どうしは含むか離れているかのどちらか。点 1 つで調べる。角や辺で触れるだけの環もあるので、
+  // 相手の辺の上に無い頂点を選び、頂点がどれも相手の辺の上にあるときは辺の中点から選ぶ
   const boxes = rings.map(({ ring }) =>
     ring.reduce(
       ([a, b, c, d], [x, y]) => [Math.min(a, x), Math.min(b, y), Math.max(c, x), Math.max(d, y)],
       [Infinity, Infinity, -Infinity, -Infinity],
     ),
   );
+  const middles = (ring: Ring): Ring =>
+    ring.map(([x, y], i) => {
+      const [nx, ny] = ring[(i + 1) % ring.length];
+      return [(x + nx) / 2, (y + ny) / 2];
+    });
   const contains = (r: number, s: number) => {
-    const [x, y] = rings[s].ring[0];
     const [a, b, c, d] = boxes[r];
-    return x >= a && x <= c && y >= b && y <= d && inRing(rings[r].ring, [x, y]);
+    const [e, f, g, h] = boxes[s];
+    if (e > c || g < a || f > d || h < b) return false;
+    const [outer, inner] = [rings[r].ring, rings[s].ring];
+    const off = (p: [number, number]) => !onRing(outer, p);
+    const at = inner.find(off) ?? middles(inner).find(off);
+    return at !== undefined && inRing(outer, at);
   };
   for (let s = 0; s < rings.length; s++) {
     const { polygon, outer } = rings[s];
