@@ -81,6 +81,45 @@ describe("apiApp", () => {
   });
 });
 
+describe("a body that is not declared as JSON", () => {
+  const app = apiApp("t");
+  app.openapi(
+    createRoute({
+      method: "post",
+      path: "/v1/items",
+      request: {
+        body: {
+          required: true,
+          content: { "application/json": { schema: z.object({ id: z.string() }) } },
+        },
+      },
+      responses: { 200: { description: "ok" } },
+    }),
+    (c) => c.text("ok"),
+  );
+  it.each([undefined, "application/x-www-form-urlencoded", "text/plain"])(
+    "is invalid_request with Content-Type %s",
+    async (type) => {
+      const response = await app.request(
+        "/v1/items",
+        {
+          method: "POST",
+          headers: type ? { "Content-Type": type } : {},
+          body: JSON.stringify({ id: "a" }),
+        },
+        {},
+      );
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({
+        error: {
+          code: "invalid_request",
+          message: "Send the body as JSON with Content-Type: application/json",
+        },
+      });
+    },
+  );
+});
+
 describe("invalidMessage", () => {
   it("words invalid input as the API says", async () => {
     const app = apiApp("t", (issues, path) => `${path}: ${issues.length} bad`);
