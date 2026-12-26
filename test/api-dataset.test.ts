@@ -120,6 +120,31 @@ describe("dataOriginOf", () => {
   });
 });
 
+describe("a body cut short in the cache", () => {
+  it("is read again from the store and replaced", async () => {
+    const cache = memoryCache();
+    const reads: string[] = [];
+    const store: Store = {
+      text: async (key) => (reads.push(key), "v1"),
+      size: async () => null,
+      range: async (key) => (reads.push(key), new Uint8Array([1, 2]).buffer),
+    };
+    const cached = cachedStore(store, cache, "https://fdl.invalid/");
+    const assets = assetSource(store, "abc", cache);
+    const read = async () => [
+      await cached.text("refs/heads/main"),
+      [...new Uint8Array(await cached.range("data/a.parquet", 0, 2))],
+      [...new Uint8Array((await assets.getBytes(0, 2)).data)],
+    ];
+    const whole = await read();
+    for (const [url, res] of cache.kept)
+      cache.kept.set(url, new Response("", { headers: res.headers }));
+    expect(await read()).toEqual(whole);
+    expect(await read()).toEqual(whole);
+    expect(reads).toHaveLength(6);
+  });
+});
+
 describe("assetSource", () => {
   const bytes = new Uint8Array(Array.from({ length: 100 }, (_, i) => i)).buffer;
   const rangeStore = () => {

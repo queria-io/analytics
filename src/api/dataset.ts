@@ -56,6 +56,19 @@ const IMMUTABLE_TTL = 86_400;
 const MUTABLE_TTL = 60;
 /** Marks a kept answer that the object does not exist */
 const MISSING = "x-fdl-missing";
+/** Bytes that were put, so that a body cut short while it was written is told apart */
+const SIZE = "x-size";
+
+/** What the cache keeps: null if marked missing, undefined if not kept or cut short */
+const matched = async (
+  cache: Pick<Cache, "match"> | undefined,
+  at: string,
+): Promise<ArrayBuffer | null | undefined> => {
+  const hit = await cache?.match(at).catch(() => undefined);
+  if (hit?.headers.has(MISSING)) return null;
+  const bytes = await hit?.arrayBuffer().catch(() => undefined);
+  return bytes && hit?.headers.get(SIZE) === String(bytes.byteLength) ? bytes : undefined;
+};
 
 /**
  * Keeps what the store reads in the colo's Cache API, so cold isolates do not fetch it again.
@@ -69,15 +82,14 @@ export const cachedStore = (
 ): Store => {
   const url = (kind: string, key: string, suffix = "") =>
     `${base}${kind}/${encodeURI(key)}${suffix}`;
-  const match = (at: string) => cache.match(at).catch(() => undefined);
-  const put = (at: string, ttl: number, body: string | ArrayBuffer | null) =>
+  const put = (at: string, ttl: number, body: Uint8Array | ArrayBuffer | null) =>
     cache
       .put(
         at,
         new Response(body ?? "", {
           headers: {
             "cache-control": `public, max-age=${ttl}`,
-            ...(body === null ? { [MISSING]: "1" } : {}),
+            ...(body === null ? { [MISSING]: "1" } : { [SIZE]: String(body.byteLength) }),
           },
         }),
       )
@@ -85,18 +97,18 @@ export const cachedStore = (
   return {
     text: async (key) => {
       const at = url("text", key);
-      const hit = await match(at);
-      if (hit) return hit.headers.has(MISSING) ? null : hit.text();
+      const hit = await matched(cache, at);
+      if (hit !== undefined) return hit && new TextDecoder().decode(hit);
       const text = await store.text(key);
-      await put(at, MUTABLE_TTL, text);
+      await put(at, MUTABLE_TTL, text === null ? null : new TextEncoder().encode(text));
       return text;
     },
     size: (key) => store.size(key),
     range: async (key, offset, length) => {
       if (!immutable(key)) return store.range(key, offset, length);
       const at = url("range", key, `?offset=${offset}&length=${length}`);
-      const hit = await match(at);
-      if (hit) return hit.arrayBuffer();
+      const hit = await matched(cache, at);
+      if (hit) return hit;
       const bytes = await store.range(key, offset, length);
       await put(at, IMMUTABLE_TTL, bytes);
       return bytes;
@@ -126,14 +138,17 @@ export const assetSource = (
   getKey: () => sha256,
   getBytes: async (offset, length) => {
     const url = `${base}assets/${sha256}/${offset}-${length}`;
-    const hit = await cache?.match(url).catch(() => undefined);
-    if (hit) return { data: await hit.arrayBuffer() };
+    const hit = await matched(cache, url);
+    if (hit) return { data: hit };
     const data = await store.range(`assets/${sha256}`, offset, length);
     await cache
       ?.put(
         url,
         new Response(data.slice(0), {
-          headers: { "Cache-Control": `public, max-age=${ASSET_TTL}` },
+          headers: {
+            "Cache-Control": `public, max-age=${ASSET_TTL}`,
+            [SIZE]: String(data.byteLength),
+          },
         }),
       )
       .catch(() => {});
