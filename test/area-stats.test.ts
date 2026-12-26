@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { memoryNetwork, saturationTable, twoWay } from "./fixture";
+import type { LoadEstimates } from "../src/estimates";
 import { type Load, type LoadStats, makeApp } from "../src/index";
 
 /** 東西に 100m おきの 40 個の節点を結ぶ道。徒歩で 1 区間 75 秒 (分速 80m) */
@@ -44,13 +45,40 @@ const loadStats: LoadStats = async () => ({
       { longitude: ORIGIN.lng, latitude: ORIGIN.lat, male_0_4: null, age_unknown: null },
     ].map((row) => ({ ...row, mesh_250m_code: codes[0] })),
 });
-const app = makeApp(load, loadStats, () => async () => saturationTable(ORIGIN));
-const env = { DATASET: "queria/routes", STATS_DATASET: "queria/area_profile" };
+/** 2021 年はどのメッシュにも 110 人、2022 年は 120 人が住む */
+const loadEstimates: LoadEstimates = async () => ({
+  version: "population_estimates-20261226-abcdef12",
+  years: [2021, 2022],
+  rows: async (codes, year) =>
+    codes.map((mesh_code) => ({
+      mesh_code,
+      population: year === 2021 ? 110 : 120,
+      population_under_15: 10,
+      population_15_64: 70,
+      population_65_over: 30,
+      population_75_over: 15,
+    })),
+});
+const app = makeApp(
+  load,
+  loadStats,
+  () => async () => saturationTable(ORIGIN),
+  () => loadEstimates,
+);
+const env = {
+  DATASET: "queria/routes",
+  STATS_DATASET: "queria/area_profile",
+  ESTIMATES_DATASET: "queria/population_estimates",
+};
 
 type Body = {
   geometry: { type: string; coordinates: [number, number][][][] };
   properties: {
-    stats: { census: Record<string, number>; meshes?: unknown[] };
+    stats: {
+      census: Record<string, number>;
+      estimates?: Record<string, unknown>;
+      meshes?: unknown[];
+    };
     [key: string]: unknown;
   };
   source: unknown;
@@ -383,6 +411,55 @@ describe("POST /v1/stats", () => {
       { ...env, KEYS },
     );
     expect(res.status).toBe(401);
+  });
+});
+
+describe("year of /v1/stats", () => {
+  const get = (query: string, target = app) =>
+    target.request(
+      `/v1/stats?latitude=${ORIGIN.lat}&longitude=${ORIGIN.lng}&radius=1000${query}`,
+      {},
+      env,
+    );
+
+  it("adds the estimate of the year and leaves the census as it is", async () => {
+    const [plain, dated] = await Promise.all(
+      ["", "&year=2022"].map(async (q) => (await json(await get(q))).properties.stats),
+    );
+    expect(plain.estimates).toBeUndefined();
+    expect(dated.census).toEqual(plain.census);
+    expect(dated.estimates).toMatchObject({
+      year: 2022,
+      reference_date: "2022-01-01",
+      meshes: plain.census.meshes,
+      source: {
+        dataset: "queria/population_estimates",
+        version: "population_estimates-20261226-abcdef12",
+      },
+    });
+    expect(Number(dated.estimates?.population) / plain.census.population).toBeCloseTo(1.2, 3);
+  });
+
+  it("returns the estimate without census and for each point", async () => {
+    const one = await json(await post({ center: AT, radius: 1000, stats: ["ages"], year: 2021 }));
+    expect(one.properties.stats.census).toBeUndefined();
+    const res = await post({ points: [AT, AT], radius: 1000, year: 2021 });
+    const { features } = (await res.json()) as { features: Body[] };
+    expect(features.map((f) => f.properties.stats.estimates)).toEqual([
+      one.properties.stats.estimates,
+      one.properties.stats.estimates,
+    ]);
+  });
+
+  it("rejects years without estimates and servers without the dataset", async () => {
+    const early = await get("&year=2020");
+    expect(early.status).toBe(400);
+    expect((await json(early)).error.message).toBe(
+      "year: estimates are available for 2021 to 2022",
+    );
+    expect((await get("&year=2021.5")).status).toBe(400);
+    const without = makeApp(load, loadStats, undefined, () => undefined);
+    expect((await get("&year=2021", without)).status).toBe(400);
   });
 });
 
