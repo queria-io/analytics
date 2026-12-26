@@ -31,8 +31,8 @@ type Client = Awaited<ReturnType<typeof connect>>;
 type Opened = Required<MeshTable> & SaturationTable;
 
 /** データセットのバージョンの名前 (src/api/dataset.ts の versionName と同じ形) */
-const versionOf = ({ version, created_at }: Manifest): string =>
-  `area_profile-${created_at?.slice(0, 10).replaceAll("-", "")}-${version.slice(0, 8)}`;
+const versionOf = ({ sourceVersion, sourceCreatedAt }: Manifest): string =>
+  `area_profile-${sourceCreatedAt?.slice(0, 10).replaceAll("-", "")}-${sourceVersion.slice(0, 8)}`;
 
 const tablesOf = (db: Client, version: string): Opened => ({
   version,
@@ -40,6 +40,8 @@ const tablesOf = (db: Client, version: string): Opened => ({
   points: (codes) => db.facilities.byMesh.many(codes),
   ages: (codes) => db.small_areas.byMesh.many(codes),
   cityMeshes: async (city) => (await db.city_meshes.byCity(city)).map((r) => r.mesh_code),
+  conditions: (codes) => db.conditions.byMesh.many(codes),
+  smallAreaConditions: (city) => db.small_area_conditions.byCity(city),
   demand: async (codes, demand) =>
     new Map((await db.demands.byMesh.many(codes)).map((r) => [r.mesh_code, r[`census_${demand}`]])),
   stores: async (codes, industries) => {
@@ -81,6 +83,8 @@ export const fromIndex = (
       db.facilities.byMesh(""),
       db.small_areas.byMesh(""),
       db.city_meshes.byCity(""),
+      db.conditions.byMesh(""),
+      db.small_area_conditions.byCity(""),
     ]);
     const tables = tablesOf(db, versionOf(manifest));
     kept = { revision, tables, at };

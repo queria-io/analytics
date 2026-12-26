@@ -11,6 +11,8 @@ const entrypoint = "src/index.ts";
 const DATASET = bindings.text("queria/routes");
 // 250m メッシュの人口・施設・業種。profile.indicators_by_mesh_250m などを読む (src/stats.ts・src/saturation.ts)
 const STATS_DATASET = bindings.text("queria/area_profile");
+// 年ごとの推計人口。current_population.population_by_mesh_250m を読む (src/estimates.ts)
+const ESTIMATES_DATASET = bindings.text("queria/population_estimates");
 // data.queria.io は同じゾーンの Worker route なので、fetch ではなくサービスバインディングで呼ぶ。
 // entrypoint の Internal は Queria の API の Worker 用の入口で、トークンなしで公開データを読める
 const DATA_GATEWAY = bindings.worker({ worker: "queria-data-gateway", exportName: "Internal" });
@@ -40,6 +42,7 @@ export default defineConfig(({ mode }) => {
           env: {
             DATASET,
             STATS_DATASET,
+            ESTIMATES_DATASET,
             DATA_GATEWAY,
             INDEX: bindings.r2({ name: "analytics-tables-stg" }),
             KEYS: bindings.worker({ worker: "queria-api-keys-stg" }),
@@ -54,7 +57,7 @@ export default defineConfig(({ mode }) => {
           name: "analytics",
           compatibilityDate,
           entrypoint,
-          env: { DATASET, STATS_DATASET },
+          env: { DATASET, STATS_DATASET, ESTIMATES_DATASET },
         },
       };
     // 経路タイルと 250m メッシュの表は、自分の R2 バケット analytics-data の datasets/<データセット>/ を読む。
@@ -84,6 +87,7 @@ export default defineConfig(({ mode }) => {
           env: {
             DATASET,
             STATS_DATASET,
+            ESTIMATES_DATASET,
             DATA_GATEWAY,
             // API キーの照合と回数の上限 (src/api)。queria.io の queria-api-keys
             KEYS: bindings.worker({ worker: "queria-api-keys" }),

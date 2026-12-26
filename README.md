@@ -5,6 +5,7 @@ Queria の分析の API（`analytics.queria.io`）。利用者が決めた範囲
 - `/v1/stats`: 円・多角形・市区町村・候補地ごとの円か到達圏の中の人口・世帯・施設
 - `/v1/threshold`: 人口などが目標の値に届く到達圏の分数か円の半径（限界値商圏）
 - `/v1/saturation`: 需要に対して店・施設が少ない 250m メッシュの順位と、渡した地点ごとの同じ値
+- `/v1/filter`: 条件（浸水の深さ・用途地域・駅からの距離など）を AND・OR・NOT で組んで、合う 250m メッシュ・町丁目を返す
 - `/v1/industries`: `/v1/saturation` に渡せる業種の一覧
 
 決まった単位（地点・町丁目・市区町村・法人）の作り置きの値は [profile](https://github.com/queria-io/profile)、到達圏と所要時間そのものは [routes](https://github.com/queria-io/routes) が返します。到達圏は routes と同じ npm の `@queria-io/routes` で計算します。
@@ -24,11 +25,15 @@ API キーは [queria.io](https://queria.io/settings/developer-keys) で発行�
 - `facilities`: 範囲の中の閉店を除いた店舗・施設の件数（Queria の poi。自治体の台帳・公的な施設一覧・公式の店舗一覧・Overture Maps を突き合わせて重複を除いたもの）（全体・飲食・食料品・買い物・医療・教育）。範囲に丸ごと入るメッシュは `profile.indicators_by_mesh_250m` の件数を合計し、端のメッシュは `profile.facilities` の施設の位置が範囲に入るかで数えます。按分はしません
 - `meshes`: 重なる 250m メッシュごとのコード・範囲が覆う面積の割合（`share`。`census` の按分に使う割合とは違います）と、按分する前のメッシュの人口・世帯・施設の件数、人口・高齢化率・施設の件数の全国・同じ都道府県・同じ市区町村の 250m メッシュの中のパーセンタイル（`percentile`）。地域メッシュの範囲外のセルは含めません。地図にメッシュを塗るときに使います
 
+`year` を渡すと、その年の 1 月 1 日の推計人口を `stats.estimates` に入れます。総数・15 歳未満・15〜64 歳・65 歳以上・75 歳以上の人口です。`census` は `year` を渡しても令和2年国勢調査の値のままです。推計は Queria の `population_estimates` データセットの `current_population.population_by_mesh_250m` を合計します。国勢調査の人口に、その後の住民基本台帳の増減を反映し、2020 年の建物の推計人口の割合で 250m メッシュに分けた値で、公表値ではありません。端のメッシュは `census` と同じ割合で按分します。町丁目の中で住宅が増えた場所は反映されないので、狭い範囲では実際と大きくずれることがあります。推計の無い年は 400 `invalid_request` を返します。`area`・`center`・`local_government_code`・`points` のどれとも一緒に使えます。
+
 円や手で描いた範囲の中の値は `/v1/stats` で返します。`stats` を省くと `census` を返します。
 
 ```bash
 # 中心から半径 1km の円
 curl -H "Authorization: Bearer $QUERIA_API_KEY" "https://analytics.queria.io/v1/stats?latitude=35.6713&longitude=139.3952&radius=1000&stats=census,facilities"
+# 令和2年国勢調査の人口と、2026 年 1 月 1 日の推計人口
+curl -H "Authorization: Bearer $QUERIA_API_KEY" "https://analytics.queria.io/v1/stats?latitude=35.6713&longitude=139.3952&radius=1000&year=2026"
 # GeoJSON の Polygon か MultiPolygon（Feature に包んでもよい）
 curl -X POST "https://analytics.queria.io/v1/stats" -H "Authorization: Bearer $QUERIA_API_KEY" -H "Content-Type: application/json" \
   -d '{"area":{"type":"Polygon","coordinates":[[[139.38,35.66],[139.40,35.66],[139.40,35.68],[139.38,35.68],[139.38,35.66]]]},"stats":["census","meshes"]}'
@@ -113,6 +118,25 @@ curl -X POST "https://analytics.queria.io/v1/saturation" -H "Authorization: Bear
 
 東京都心（新宿駅、飲食店）で `radius=5000&catchment_radius=3000` のとき、読むメッシュは 3,090、店は 75,426 件で、data.queria.io から読んで 5.2 秒、ヒープ 48MB に収まりました。
 
+### 条件に合う地域（/v1/filter）
+
+範囲の中の 250m メッシュか町丁目から、条件に合うものをコードと値で返します。範囲は `POST /v1/stats` と同じく `area`・`center` と `radius`・`local_government_code` のどれか 1 つで渡します。
+
+```bash
+# 日野市の 250m メッシュのうち、洪水の想定浸水深が 3m 未満で、土砂災害警戒区域に重ならないもの
+curl -X POST "https://analytics.queria.io/v1/filter" -H "Authorization: Bearer $QUERIA_API_KEY" -H "Content-Type: application/json" \
+  -d '{"local_government_code":"13212","where":{"all":[{"column":"flood_depth_max","op":"<","value":3},{"column":"landslide_warning_share","op":"=","value":0}]}}'
+```
+
+- `where` は比較（`column`・`op`・`value`）か、条件を `all`（すべて）・`any`（どれか）・`not`（否定）で組んだものです。`op` は `=`・`!=`・`>`・`>=`・`<`・`<=`、`value` は数値です。比較は 20 個まで、入れ子は 4 段までです
+- `unit` は `mesh_250m`（既定）か `small_area`（町丁目）です。町丁目は `local_government_code` を渡したときだけ使えます（政令指定都市は区のコード）
+- 使える列は `/openapi.json` の `/v1/filter` の説明にあります。深さと距離は m、割合（`_share`）は 0〜1 です。250m メッシュの `population`・`households` は令和2年国勢調査、町丁目は住民基本台帳の値です。町丁目では `nearest_station_distance`（最寄り駅までの距離）と `residential_price_median`（住宅地の地価の中央値、円/m²）も使えます
+- 値の無い（元のデータが収録していない）メッシュ・町丁目の比較は不明として扱い、結果に含めません。`not` で反転しても条件に合ったことにはしません
+- 範囲の端のメッシュは、少しでも重なれば含めます。値は按分しません
+- `sort`（既定は `population`）と `order`（`asc`・`desc`、既定は `desc`）で並べ、`limit`（既定 100、1,000 まで）件ずつ返します。続きは `next_cursor` を `cursor` に渡します
+
+応答の `results` は `code`（メッシュコードか町丁目のコード）・`name`（町丁目だけ）・`population`・`households` と、条件と並べ替えに使った列の `values` です。`total` は条件に合った数です。
+
 ## セルフホスト
 
 自分の Cloudflare アカウントの Worker として、同じ APIを動かせます。API は、自分の R2 バケットにコピーした経路タイルと 250m メッシュのテーブルを読みます。data.queria.io から取るのはコピーするときだけで、API を呼ぶたびには取りません。Node.js・pnpm・[uv](https://docs.astral.sh/uv/) を使います。
@@ -142,6 +166,7 @@ pnpm self-host
 
 - `pnpm mirror` は [`fdl mirror`](https://fdl.queria.io/reference/cli#fdl-mirror) で、経路タイル（`queria/routes`）と、250m メッシュのテーブル（`queria/area_profile`）の今のバージョンを `s3://analytics-data/datasets/<データセット>/` にコピーします。data.queria.io への要求は 1 分に 200 回までに間引くので、トークンなしの上限（IP アドレスごとに 1 分 300 回）の中でコピーできます。バケット名を変えるときは `R2_BUCKET` に入れ、`cloudflare.config.ts` の `self-host` の R2 バケット名も合わせます
 - Queria のデータは更新されます。最新のデータにするのは必要なときだけで構いません。そのときは `pnpm mirror` をもう一度実行します。コピー済みのファイルは飛ばすので、新しいファイルだけをコピーします。`pnpm mirror --prune` で、今のバージョンが使わない古いファイルをバケットから消せます
+- `/v1/stats` の `year` は、初めの設定では使えません（400 を返します）。使うときは `scripts/mirror.sh` のデータセットに `queria/population_estimates` を加え、`cloudflare.config.ts` の `self-host` の `env` に `ESTIMATES_DATASET` を加えます。このデータセットには建物ごとの推計なども入っているので、コピーは大きくなります
 - データの更新は自分で行います。その代わり、API の呼び出しに Queria への依存も料金もありません
 - 同じアカウントに routes（`routes-data`）をセルフホスト済みなら、同じバケットを指して `pnpm mirror` を共用できます。`cloudflare.config.ts` の `self-host` の R2 バケット名を `routes-data` に変えます
 - API キーの照合と回数の上限は付けていません。外に公開するときは、Cloudflare の WAF のレート制限などで上限をかけます
@@ -166,7 +191,7 @@ stg は誰でも呼べますが、stg の Queria で発行した API キーが�
 
 ### stg の表の索引
 
-経路タイルは、stg でも本番と同じ data.queria.io の公開データセットを読みます。250m メッシュ・施設・町丁目・市区町村・業種の表は、本番とセルフホストが data.queria.io の Parquet から読むのに対し、stg は R2 バケット `analytics-tables-stg` に置いた索引から読みます。索引は [static-db-builder](https://github.com/queria-io/static-db-builder) が `area_profile` データセットから作り、行をメッシュコードの順に並べます。隣り合うメッシュを 1 回の読み取りでまとめて取れます。返す値はどちらも同じです。
+経路タイルは、stg でも本番と同じ data.queria.io の公開データセットを読みます。250m メッシュ・施設・町丁目・市区町村・業種の表は、本番とセルフホストが data.queria.io の Parquet から読むのに対し、stg は R2 バケット `analytics-tables-stg` に置いた索引から読みます。索引は [static-db-builder](https://github.com/queria-io/static-db-builder) が `area_profile` データセットから作り、行をメッシュコードの順に並べます。隣り合うメッシュを 1 回の読み取りでまとめて取れます。返す値はどちらも同じです。`year` の推計人口は、stg でも data.queria.io の Parquet から読みます。
 
 索引の内容は [`sdb.config.ts`](sdb.config.ts)、読む処理は [`src/index-tables.ts`](src/index-tables.ts) にあります。次のコマンドで索引を作って置きます。R2 の API トークン（S3 互換）を使います。
 

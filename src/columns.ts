@@ -98,3 +98,61 @@ export const DEMANDS = [
 ] as const;
 export type Demand = (typeof DEMANDS)[number];
 export const DEMAND_COLUMNS = DEMANDS.map((d) => `census_${d}` as const);
+
+/** /v1/filter の条件に使える、災害と都市計画の列。応答と条件の名前 (単位の接尾辞を外したもの) と、データセットの列 */
+const AREA_CONDITIONS = {
+  flood_depth_max: "flood_depth_max_m",
+  flood_share: "flood_share",
+  pluvial_flood_depth_max: "pluvial_flood_depth_max_m",
+  pluvial_flood_share: "pluvial_flood_share",
+  storm_surge_depth_max: "storm_surge_depth_max_m",
+  storm_surge_share: "storm_surge_share",
+  tsunami_depth_max: "tsunami_depth_max_m",
+  tsunami_share: "tsunami_share",
+  landslide_warning_share: "landslide_warning_share",
+  landslide_special_warning_share: "landslide_special_warning_share",
+  steep_slope_hazard_zone_share: "steep_slope_hazard_zone_share",
+  large_fill_share: "large_fill_share",
+  low_lying_share: "low_lying_share",
+  liquefaction_level: "liquefaction_level",
+  use_district_code: "use_district_code",
+  floor_area_ratio: "floor_area_ratio",
+  building_coverage_ratio: "building_coverage_ratio",
+  area_division_code: "area_division_code",
+  residential_inducement_share: "residential_inducement_share",
+  urban_function_inducement_share: "urban_function_inducement_share",
+  nearest_evacuation_site_distance: "nearest_evacuation_site_distance_m",
+} as const;
+
+/** /v1/filter の単位ごとの表・コードの列と、条件に使える列 (名前はどれも数値の列) */
+export const FILTER_UNITS = {
+  mesh_250m: {
+    table: "indicators_by_mesh_250m",
+    code: "mesh_code",
+    columns: {
+      population: "census_population",
+      households: "census_households",
+      facilities: "facility_count",
+      ...AREA_CONDITIONS,
+    },
+  },
+  small_area: {
+    table: "indicators_by_small_area",
+    code: "key_code",
+    columns: {
+      population: "registry_population",
+      households: "registry_households",
+      facilities: "facility_count",
+      nearest_station_distance: "nearest_station_distance_m",
+      residential_price_median: "residential_price_median_yen_per_m2",
+      ...AREA_CONDITIONS,
+    },
+  },
+} as const;
+export type FilterUnit = keyof typeof FILTER_UNITS;
+
+/** 条件に使う列を、条件の名前で持つ 1 行。値が無い (元のデータが収録していない) 列は null */
+export type ConditionRow = { code: string; name?: string | null } & Record<
+  string,
+  number | string | null | undefined
+>;

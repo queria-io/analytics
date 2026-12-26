@@ -25,7 +25,10 @@ import {
   ageColumn,
   CELL_SHARE_COLUMNS,
   CENSUS_COLUMNS,
+  type ConditionRow,
   FACILITY_COLUMNS,
+  FILTER_UNITS,
+  type FilterUnit,
   PERCENTILE_COLUMNS,
   PERCENTILE_OF,
   SCOPES,
@@ -37,6 +40,7 @@ export const MESH_TABLE = "profile.indicators_by_mesh_250m";
 export const FACILITY_TABLE = "profile.facilities";
 export const AGE_TABLE = "profile.population_by_age_and_small_area";
 export const CITY_TABLE = "profile.mesh_250m_by_city";
+export const SMALL_AREA_TABLE = "profile.indicators_by_small_area";
 
 type Column =
   | (typeof CENSUS_COLUMNS)[number]
@@ -76,7 +80,25 @@ export type MeshTable = {
   ages?: (codes: string[]) => Promise<AgeRow[]>;
   /** 市区町村コードの 250m メッシュ (profile.mesh_250m_by_city)。テストの表では省いてよい */
   cityMeshes?: (cityCode: string) => Promise<string[]>;
+  /** /v1/filter の条件の列を持つ、メッシュコードの行。テストの表では省いてよい */
+  conditions?: (codes: string[]) => Promise<ConditionRow[]>;
+  /** /v1/filter の条件の列を持つ、市区町村の町丁目の行 (profile.indicators_by_small_area)。テストの表では省いてよい */
+  smallAreaConditions?: (cityCode: string) => Promise<ConditionRow[]>;
 };
+
+/** データセットの列の名前で読んだ行を、条件の名前の行にする */
+export const conditionRowOf =
+  (unit: FilterUnit) =>
+  (row: Record<string, unknown>): ConditionRow => ({
+    code: String(row[FILTER_UNITS[unit].code]),
+    ...(typeof row.area_name === "string" && { name: row.area_name }),
+    ...Object.fromEntries(
+      Object.entries(FILTER_UNITS[unit].columns).map(([name, column]) => [
+        name,
+        row[column] === null || row[column] === undefined ? null : Number(row[column]),
+      ]),
+    ),
+  });
 
 export type LoadMeshes = (waitUntil?: (p: Promise<unknown>) => void) => Promise<MeshTable>;
 
@@ -358,6 +380,35 @@ export const fromMeshDataset = (dataset: string, origin: DataOrigin = {}): LoadM
           undefined,
           "mesh_250m_code",
         );
+      },
+      conditions: async (codes) => {
+        const { code, columns } = FILTER_UNITS.mesh_250m;
+        const rows = codes.length
+          ? await readRows<Record<string, unknown>>(
+              store,
+              meshFiles,
+              codes,
+              [code, ...Object.values(columns)],
+              "span",
+            )
+          : [];
+        return rows.map(conditionRowOf("mesh_250m"));
+      },
+      smallAreaConditions: async (cityCode) => {
+        const files = tableFiles(v, SMALL_AREA_TABLE);
+        if (!files) throw new Unavailable(`${SMALL_AREA_TABLE} is missing`);
+        const { code, columns } = FILTER_UNITS.small_area;
+        const rows = await Promise.all(
+          files.map(async (f) =>
+            readWhere<Record<string, unknown>>(
+              await openParquet(store, f, { cache: footerCache() }),
+              "city_code",
+              cityCode,
+              [code, "area_name", ...Object.values(columns)],
+            ),
+          ),
+        );
+        return rows.flat().map(conditionRowOf("small_area"));
       },
       cityMeshes: async (cityCode) => {
         const files = tableFiles(v, CITY_TABLE);

@@ -24,8 +24,8 @@ importers:
         specifier: ^4.5.0
         version: 4.5.0
       static-db-builder:
-        specifier: github:queria-io/static-db-builder#7b32eaca82c2f2744bef2aa5e838bba34e7739a6
-        version: https://codeload.github.com/queria-io/static-db-builder/tar.gz/7b32eaca82c2f2744bef2aa5e838bba34e7739a6(@queria-io/fdl@0.33.1)
+        specifier: github:queria-io/static-db-builder#af19ead875e7d8ce367b3e8d844a07aaaaa85117
+        version: https://codeload.github.com/queria-io/static-db-builder/tar.gz/af19ead875e7d8ce367b3e8d844a07aaaaa85117(@queria-io/fdl@0.33.1)
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -1159,9 +1159,10 @@ packages:
   stackback@0.0.2:
     resolution: {integrity: sha512-1XMJE5fQo1jGH6Y/7ebnwPOBEkIEnT4QF32d5R1+VXdXveM0IBMJt8zfaxX1P3QhVwrYe+576+jkANtSS2mBbw==}
 
-  static-db-builder@https://codeload.github.com/queria-io/static-db-builder/tar.gz/7b32eaca82c2f2744bef2aa5e838bba34e7739a6:
-    resolution: {tarball: https://codeload.github.com/queria-io/static-db-builder/tar.gz/7b32eaca82c2f2744bef2aa5e838bba34e7739a6}
+  static-db-builder@https://codeload.github.com/queria-io/static-db-builder/tar.gz/af19ead875e7d8ce367b3e8d844a07aaaaa85117:
+    resolution: {tarball: https://codeload.github.com/queria-io/static-db-builder/tar.gz/af19ead875e7d8ce367b3e8d844a07aaaaa85117}
     version: 0.0.0-semantic-release
+    engines: {node: '>=22.18'}
     hasBin: true
     peerDependencies:
       '@journeyapps/wa-sqlite': ^2.0.11
@@ -2220,7 +2221,7 @@ snapshots:
 
   stackback@0.0.2: {}
 
-  static-db-builder@https://codeload.github.com/queria-io/static-db-builder/tar.gz/7b32eaca82c2f2744bef2aa5e838bba34e7739a6(@queria-io/fdl@0.33.1):
+  static-db-builder@https://codeload.github.com/queria-io/static-db-builder/tar.gz/af19ead875e7d8ce367b3e8d844a07aaaaa85117(@queria-io/fdl@0.33.1):
     dependencies:
       '@duckdb/node-api': 2.0.0-r.1
       aws4fetch: 1.0.20
