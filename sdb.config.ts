@@ -43,7 +43,9 @@ export const withTables = (source: SourcePlugin) =>
   views(source, {
     meshes: select(MESHES, [
       "mesh_code",
-      ...integers([...CENSUS_COLUMNS, ...FACILITY_COLUMNS]),
+      ...integers(CENSUS_COLUMNS),
+      // 飲食店は見込みの合計なので小数。合計してから丸める
+      ...FACILITY_COLUMNS.map((c) => `${c}::double as ${c}`),
       ...CELL_SHARE_COLUMNS,
       ...PERCENTILE_COLUMNS,
     ]),
@@ -56,6 +58,7 @@ export const withTables = (source: SourcePlugin) =>
       "category",
       "industry_code",
       "industry_detail_code",
+      "count_weight",
     ]),
     small_areas: select("population_by_age_and_small_area", [
       "mesh_250m_code",

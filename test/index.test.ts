@@ -37,7 +37,15 @@ const loadStats: LoadStats = async () => ({
       : [],
   points: async (codes) =>
     codes.includes(centerMesh)
-      ? [{ mesh_code: centerMesh, longitude: ORIGIN.lng, latitude: ORIGIN.lat, category: "food" }]
+      ? [
+          {
+            mesh_code: centerMesh,
+            longitude: ORIGIN.lng,
+            latitude: ORIGIN.lat,
+            category: "food",
+            count_weight: 1,
+          },
+        ]
       : [],
 });
 const app = makeApp(load, loadStats);
