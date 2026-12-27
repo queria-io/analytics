@@ -56,6 +56,8 @@ export type FacilityPoint = {
   longitude: number;
   latitude: number;
   category: string | null;
+  /** 件数を数えるときに合計する値 (0〜1)。飲食店は今も営業している見込み、ほかは 1 */
+  count_weight: number;
 };
 
 /** 町丁目 1 つの代表点と男女別の年齢階級の人口。秘匿の町丁目は人口が null */
@@ -95,7 +97,12 @@ export const conditionRowOf =
     ...Object.fromEntries(
       Object.entries(FILTER_UNITS[unit].columns).map(([name, column]) => [
         name,
-        row[column] === null || row[column] === undefined ? null : Number(row[column]),
+        // 施設の件数は飲食店の見込みを足した小数なので、索引 (sdb.config.ts) と同じく整数に丸める
+        row[column] == null
+          ? null
+          : name === "facilities"
+            ? Math.round(Number(row[column]))
+            : Number(row[column]),
       ]),
     ),
   });
@@ -178,7 +185,7 @@ export const edgeMeshes = (shares: MeshShare[]): string[] =>
 
 /**
  * 施設の件数。到達圏に丸ごと入るメッシュは profile.indicators_by_mesh_250m の件数を足し、端のメッシュは点 (points) のうち
- * 到達圏に入るものを数える。meshes は施設の件数の行があるメッシュの数
+ * 到達圏に入るものの count_weight を足して、整数に丸める。meshes は施設の件数の行があるメッシュの数
  */
 export const facilitiesOf = (
   shares: MeshShare[],
@@ -187,18 +194,17 @@ export const facilitiesOf = (
   area: MultiPolygon,
 ): Sums => {
   const byCode = byCodeOf(rows);
-  const inner = sumOf(
-    shares.filter((s) => s.share >= 1),
-    byCode,
-    FACILITY_COLUMNS,
-    (c) => c,
-  );
+  const inner = shares.filter((s) => s.share >= 1).map((s) => byCode.get(s.code));
   const edge = new Set(edgeMeshes(shares));
   const inside = insideOf(area);
-  const counted = points
-    .filter((p) => edge.has(p.mesh_code) && inside([p.longitude, p.latitude]))
-    .flatMap((p) => ["facility_count", ...(p.category ? [`${p.category}_count`] : [])]);
-  const count = (c: string) => inner[c] + counted.filter((k) => k === c).length;
+  const counted = points.filter((p) => edge.has(p.mesh_code) && inside([p.longitude, p.latitude]));
+  const count = (c: (typeof FACILITY_COLUMNS)[number]) =>
+    Math.round(
+      inner.reduce((s, row) => s + Number(row?.[c] ?? 0), 0) +
+        counted
+          .filter((p) => c === "facility_count" || c === `${p.category}_count`)
+          .reduce((s, p) => s + p.count_weight, 0),
+    );
   const meshes = shares.filter((s) => byCode.get(s.code)?.facility_count != null).length;
   return { ...Object.fromEntries(FACILITY_COLUMNS.map((c) => [c, count(c)])), meshes };
 };
@@ -263,7 +269,7 @@ export const meshValuesOf = (shares: MeshShare[], rows: MeshRow[]): MeshValue[] 
       share: Math.round(share * 1e4) / 1e4,
       population: num(row?.census_population),
       households: num(row?.census_households),
-      facilities: num(row?.facility_count),
+      facilities: row?.facility_count == null ? null : Math.round(Number(row.facility_count)),
       percentile: percentileOf(row),
     };
   });
@@ -349,7 +355,7 @@ export const fromMeshDataset = (dataset: string, origin: DataOrigin = {}): LoadM
       ...FACILITY_COLUMNS,
       ...CELL_SHARE_COLUMNS,
     ];
-    const pointColumns = ["mesh_code", "longitude", "latitude", "category"];
+    const pointColumns = ["mesh_code", "longitude", "latitude", "category", "count_weight"];
     return {
       version: versionName(dataset.split("/").at(-1)!, v),
       rows: async (codes, withPercentile = false) =>

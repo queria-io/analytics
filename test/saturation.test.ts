@@ -55,6 +55,7 @@ describe("rankSaturation", () => {
     mesh_code: codeAt(-4, 0),
     longitude: at(-4, 0).lng,
     latitude: at(-4, 0).lat,
+    count_weight: 1,
   }));
   const options = {
     targets: cellsWithin(at(0, 0), 1500),
@@ -94,6 +95,20 @@ describe("rankSaturation", () => {
     expect(ranked).toEqual([expect.objectContaining({ demand: 2100, stores: 2 })]);
   });
 
+  it("counts stores by the sum of count_weight and divides before rounding", () => {
+    const ranked = rankSaturation(
+      options,
+      demand,
+      stores.map((s) => ({ ...s, count_weight: 0.6 })),
+    );
+
+    expect(ranked.find((m) => m.mesh_code === codeAt(-4, 0))).toMatchObject({
+      stores: 1,
+      per_store: 833,
+      per_store_after_entry: 455,
+    });
+  });
+
   it("drops meshes below min_demand", () => {
     const ranked = rankSaturation({ ...options, minDemand: 500 }, demand, stores);
 
@@ -117,6 +132,7 @@ describe("rankSaturation over many meshes", () => {
       mesh_code: "",
       longitude: CENTER.lng + (unit(i) - 0.5) * 0.12,
       latitude: CENTER.lat + (unit(i + 5000) - 0.5) * 0.1,
+      count_weight: i % 3 === 0 ? 1 : unit(i + 9000),
     }));
     const options = { catchment, minDemand: 0, nationalPerStore: 250 };
     const ranked = rankSaturation({ ...options, targets }, demand, stores);
@@ -166,6 +182,7 @@ describe("saturationAt", () => {
     mesh_code: codeAt(-4, 0),
     longitude: at(-4, 0).lng,
     latitude: at(-4, 0).lat,
+    count_weight: 1,
   }));
   const options = { catchment: 500, minDemand: 0, nationalPerStore: 250 };
 
@@ -332,7 +349,14 @@ describe("GET /v1/saturation", () => {
           new Map(codes.includes(codeAt(1, 1)) ? [[codeAt(1, 1), 1000]] : []),
         stores: async (codes) =>
           codes.includes(codeAt(2, 2))
-            ? [{ mesh_code: codeAt(2, 2), longitude: corner.lng, latitude: corner.lat }]
+            ? [
+                {
+                  mesh_code: codeAt(2, 2),
+                  longitude: corner.lng,
+                  latitude: corner.lat,
+                  count_weight: 1,
+                },
+              ]
             : [],
       }),
     );
