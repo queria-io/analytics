@@ -125,6 +125,30 @@ describe("shapeError", () => {
     expect(shapeError(multi([sq(0, 0, 1)], [sq(1, 1, 1)]))).toBeUndefined();
   });
 
+  it("accepts touching rings whichever vertex they start from", () => {
+    const from = (ring: [number, number][], k: number): [number, number][] => {
+      const open = ring.slice(0, -1);
+      return [...open.slice(k), ...open.slice(0, k), open[k]];
+    };
+    // 外周の辺に頂点 1 つか 4 つすべてで触れる、ひし形の穴
+    const diamond = (x: number, y: number, r: number): [number, number][] => [
+      [x + r, y],
+      [x, y + r],
+      [x - r, y],
+      [x, y - r],
+      [x + r, y],
+    ];
+    for (const k of [0, 1, 2, 3]) {
+      expect(shapeError(multi([sq(0, 0, 1)], [from(sq(-1, -1, 1), k)]))).toBeUndefined();
+      expect(shapeError(multi([sq(0, 0, 1), from(diamond(0.75, 0.5, 0.25), k)]))).toBeUndefined();
+      expect(shapeError(multi([sq(0, 0, 1), from(diamond(0.5, 0.5, 0.5), k)]))).toBeUndefined();
+      expect(shapeError(multi([sq(0, 0, 1)], [from(diamond(0.5, 0.5, 0.5), k)]))).toContain(
+        "overlap",
+      );
+      expect(shapeError(multi([sq(0, 0, 1), from(diamond(1.25, 0.5, 0.25), k)]))).toContain("hole");
+    }
+  });
+
   it("refuses overlapping parts, a part inside another, a crossing ring and a hole outside", () => {
     expect(shapeError(multi([sq(0, 0, 1)], [sq(0, 0, 1)]))).toContain("overlap");
     expect(shapeError(multi([sq(0, 0, 1)], [sq(0.5, 0.5, 1)]))).toContain("intersect");
