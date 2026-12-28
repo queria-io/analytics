@@ -7,7 +7,7 @@ import { bindings, defineConfig } from "cf/config";
 
 const compatibilityDate = "2025-12-01";
 const entrypoint = "src/index.ts";
-// 到達圏の経路タイル。data.queria.io/datasets/queria/routes/ の refs/heads/main が指すバージョンを読む (src/source.ts)
+// 到達圏の経路タイル。data.queria.io/datasets/queria/routes/ の最新のバージョンを読む (src/source.ts)
 const DATASET = bindings.text("queria/routes");
 // 250m メッシュの人口・施設・業種。profile.indicators_by_mesh_250m などを読む (src/stats.ts・src/saturation.ts)
 const STATS_DATASET = bindings.text("queria/area_profile");

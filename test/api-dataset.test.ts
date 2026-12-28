@@ -29,36 +29,30 @@ const countingStore = (objects: Record<string, string>) => {
 };
 
 describe("cachedStore", () => {
-  it("keeps refs for 60 seconds and version files for a day", async () => {
+  it("keeps the version list and manifests for 60 seconds", async () => {
     const cache = memoryCache();
     const { store, reads } = countingStore({
-      "refs/heads/main": "v1",
-      "versions/v1/tables.json": "{}",
+      "datapackage.json": "v1",
+      "commits/v1.json": "{}",
     });
     const cached = cachedStore(store, cache, "https://fdl.invalid/");
-    await cached.text("refs/heads/main");
-    await cached.text("refs/heads/main");
-    await cached.text("versions/v1/tables.json");
-    await cached.text("versions/v1/tables.json");
-    expect(reads).toEqual(["refs/heads/main", "versions/v1/tables.json"]);
+    await cached.text("datapackage.json");
+    await cached.text("datapackage.json");
+    await cached.text("commits/v1.json");
+    await cached.text("commits/v1.json");
+    expect(reads).toEqual(["datapackage.json", "commits/v1.json"]);
     const ttl = (key: string) =>
       cache.kept.get(`https://fdl.invalid/text/${key}`)?.headers.get("cache-control");
-    expect(ttl("refs/heads/main")).toBe("public, max-age=60");
-    expect(ttl("versions/v1/tables.json")).toBe("public, max-age=86400");
+    expect(ttl("datapackage.json")).toBe("public, max-age=60");
+    expect(ttl("commits/v1.json")).toBe("public, max-age=60");
   });
 
-  it("keeps that a changing object is missing, but not a missing immutable one", async () => {
+  it("keeps that an object is missing", async () => {
     const { store, reads } = countingStore({});
     const cached = cachedStore(store, memoryCache(), "https://fdl.invalid/");
-    expect(await cached.text("versions/v1/expired.json")).toBeNull();
-    expect(await cached.text("versions/v1/expired.json")).toBeNull();
-    expect(await cached.text("versions/v1/tables.json")).toBeNull();
-    expect(await cached.text("versions/v1/tables.json")).toBeNull();
-    expect(reads).toEqual([
-      "versions/v1/expired.json",
-      "versions/v1/tables.json",
-      "versions/v1/tables.json",
-    ]);
+    expect(await cached.text("commits/v1.json")).toBeNull();
+    expect(await cached.text("commits/v1.json")).toBeNull();
+    expect(reads).toEqual(["commits/v1.json"]);
   });
 });
 
@@ -79,8 +73,8 @@ describe("datasetStore", () => {
       fetch,
       headers: { Authorization: "Bearer qk_test" },
     });
-    expect(await store.text("refs/heads/main")).toBe("01a22a7f");
-    expect(calls[0]?.url).toBe("https://data.queria.io/datasets/queria/places/refs/heads/main");
+    expect(await store.text("datapackage.json")).toBe("01a22a7f");
+    expect(calls[0]?.url).toBe("https://data.queria.io/datasets/queria/places/datapackage.json");
     expect(calls[0]?.headers.get("Authorization")).toBe("Bearer qk_test");
   });
 
@@ -94,8 +88,8 @@ describe("datasetStore", () => {
       },
     } as unknown as R2Bucket;
     const store = datasetStore("queria/places", { bucket });
-    expect(await store.text("refs/heads/main")).toBe("01a22a7f");
-    expect(keys).toEqual(["datasets/queria/places/refs/heads/main"]);
+    expect(await store.text("datapackage.json")).toBe("01a22a7f");
+    expect(keys).toEqual(["datasets/queria/places/datapackage.json"]);
   });
 
   it.each([401, 403, 429, 503])("%i は Unavailable にする", async (status) => {

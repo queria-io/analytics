@@ -78,9 +78,9 @@ export default {
   source: withTables(
     fdl("https://data.queria.io/datasets/queria/area_profile/", {
       version: process.env.SDB_FDL_VERSION,
+      schema: "profile",
     }),
   ),
-  schema: "profile",
   indexes: {
     meshes: { byMesh: exact("mesh_code") },
     demands: { byMesh: exact("mesh_code") },
