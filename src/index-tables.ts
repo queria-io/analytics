@@ -69,7 +69,7 @@ export const fromIndex = (
   let kept: { revision?: string; tables: Opened; at: number } | undefined;
   const open = async (): Promise<Opened> => {
     const at = Date.now();
-    const manifest = await loadManifest(search.destination, io.files);
+    const manifest = await loadManifest(search, io);
     const { revision } = manifest;
     if (kept && kept.revision === revision) {
       kept = { ...kept, at };
