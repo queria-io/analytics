@@ -1,8 +1,11 @@
 #!/bin/sh
-# 経路タイルと 250m メッシュの表を、data.queria.io から自分の R2 バケットに写す (README.md のセルフホスト)。
-# 引数はそのまま fdl mirror に渡す (--prune など)
+# 経路タイルと 250m メッシュの表を、data.queria.io から mirror/ に写し、自分の R2 バケットに置く (README.md のセルフホスト)。
+# AWS_ENDPOINT_URL・AWS_ACCESS_KEY_ID・AWS_SECRET_ACCESS_KEY が要る
 set -e
 bucket="${R2_BUCKET:-analytics-data}"
 for dataset in queria/routes queria/area_profile; do
-  uvx --from 'fdl-cli[s3]>=0.45.1' fdl mirror "https://data.queria.io/datasets/$dataset/" "s3://$bucket/datasets/$dataset/" "$@"
+  node scripts/mirror.mjs "$dataset" "mirror/$dataset"
+  # 一覧 (datapackage.json) は最後に置く。途中で止まっても、そろっていないバージョンは読まれない
+  uvx --from awscli aws s3 sync --no-progress "mirror/$dataset/" "s3://$bucket/datasets/$dataset/" --exclude datapackage.json
+  uvx --from awscli aws s3 cp "mirror/$dataset/datapackage.json" "s3://$bucket/datasets/$dataset/datapackage.json"
 done
