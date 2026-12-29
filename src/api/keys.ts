@@ -20,7 +20,7 @@ export type KeyCheck = {
 };
 
 export type KeyCheckResult =
-  | { ok: true; tier: string; usedRatio?: number | null }
+  | { ok: true; accountId?: string; tier: string; usedRatio?: number | null }
   | {
       ok: false;
       status: 400 | 401 | 403 | 429;
@@ -40,6 +40,7 @@ export type KeyCheckResult =
 
 /** RPC of queria-api-keys */
 export interface KeyService {
+  recordDataUsage?(event: { accountId: string; channel: "api"; bytes: number }): Promise<void>;
   check(input: KeyCheck): Promise<KeyCheckResult>;
 }
 
