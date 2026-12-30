@@ -607,10 +607,14 @@ export const makeApp = (
       description: "範囲と、その中の値",
     },
     400: error("問い合わせの誤り (unknown parameters を含む)"),
-    401: error("API キーが無いか無効"),
-    403: error("Origin が登録されていない、またはキーが停止している"),
+    401: error("API キーが無いか無効 (invalid_key)。有効期限が切れている (key_expired)"),
+    403: error(
+      "Origin が登録されていない (origin_not_allowed)、キーが停止している (key_suspended)、キーでこの API を許可していない (api_not_allowed)",
+    ),
     404: error("市区町村が見つからない"),
-    429: error("回数の上限を超えた"),
+    429: error(
+      "回数の上限を超えた (rate_limited)。アカウントの月間枠を使い切ったときは quota_exceeded。Retry-After に次に呼べるまでの秒数",
+    ),
     500: error("250m メッシュの表を読めない"),
   };
 
@@ -1344,9 +1348,13 @@ export const makeApp = (
         description: "目標に届く範囲",
       },
       400: error("問い合わせの誤り (unknown parameters を含む)"),
-      401: error("API キーが無いか無効"),
-      403: error("Origin が登録されていない、またはキーが停止している"),
-      429: error("回数の上限を超えた"),
+      401: error("API キーが無いか無効 (invalid_key)。有効期限が切れている (key_expired)"),
+      403: error(
+        "Origin が登録されていない (origin_not_allowed)、キーが停止している (key_suspended)、キーでこの API を許可していない (api_not_allowed)",
+      ),
+      429: error(
+        "回数の上限を超えた (rate_limited)。アカウントの月間枠を使い切ったときは quota_exceeded。Retry-After に次に呼べるまでの秒数",
+      ),
       500: error("経路タイルか 250m メッシュの表を読めない"),
     },
   });
@@ -1571,10 +1579,14 @@ export const makeApp = (
       description: "並べたメッシュ",
     },
     400: error("問い合わせの誤り (unknown parameters を含む)"),
-    401: error("API キーが無いか無効"),
-    403: error("Origin が登録されていない、またはキーが停止している"),
+    401: error("API キーが無いか無効 (invalid_key)。有効期限が切れている (key_expired)"),
+    403: error(
+      "Origin が登録されていない (origin_not_allowed)、キーが停止している (key_suspended)、キーでこの API を許可していない (api_not_allowed)",
+    ),
     404: error("業種か市区町村が見つからない"),
-    429: error("回数の上限を超えた"),
+    429: error(
+      "回数の上限を超えた (rate_limited)。アカウントの月間枠を使い切ったときは quota_exceeded。Retry-After に次に呼べるまでの秒数",
+    ),
     500: error("250m メッシュの表を読めない"),
   };
 
@@ -1790,9 +1802,13 @@ export const makeApp = (
         description: "業種の一覧",
       },
       400: error("未定義のパラメータ (unknown parameters)"),
-      401: error("API キーが無いか無効"),
-      403: error("Origin が登録されていない、またはキーが停止している"),
-      429: error("回数の上限を超えた"),
+      401: error("API キーが無いか無効 (invalid_key)。有効期限が切れている (key_expired)"),
+      403: error(
+        "Origin が登録されていない (origin_not_allowed)、キーが停止している (key_suspended)、キーでこの API を許可していない (api_not_allowed)",
+      ),
+      429: error(
+        "回数の上限を超えた (rate_limited)。アカウントの月間枠を使い切ったときは quota_exceeded。Retry-After に次に呼べるまでの秒数",
+      ),
       500: error("業種の表を読めない"),
     },
   });
