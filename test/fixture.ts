@@ -112,7 +112,12 @@ export const saturationTable = (center: { lng: number; lat: number }): Saturatio
     stores: async (_codes, industries) =>
       ["58", "7671"]
         .filter((code) => industries.includes(code))
-        .map(() => ({ mesh_code: centerCode, longitude: center.lng, latitude: center.lat })),
+        .map(() => ({
+          mesh_code: centerCode,
+          longitude: center.lng,
+          latitude: center.lat,
+          count_weight: 1,
+        })),
     industries: async (codes) =>
       new Map(
         [

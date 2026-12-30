@@ -50,12 +50,12 @@ const TABLES = {
     n as registry_population, n as registry_households, coalesce(n, 0) as facility_count,
     n as residential_price_median_yen_per_m2,
     ${conditionColumns("small_area", ["registry_population", "registry_households", "facility_count", "residential_price_median_yen_per_m2"])} from a`,
-  facilities: `select * replace (longitude::double as longitude, latitude::double as latitude) from (values
-    ('${FIRST}', 139.5, 35.5, 'food', '76', '7671'),
-    ('${FIRST}', 139.6, 35.6, null, '58', null),
-    ('${LAST}', 139.7, 35.7, 'food', '76', null),
-    ('${LAST}', 139.8, 35.8, null, null, null)
-  ) t(mesh_code, longitude, latitude, category, industry_code, industry_detail_code)`,
+  facilities: `select * replace (longitude::double as longitude, latitude::double as latitude, count_weight::double as count_weight) from (values
+    ('${FIRST}', 139.5, 35.5, 'food', '76', '7671', 0.6),
+    ('${FIRST}', 139.6, 35.6, null, '58', null, 1),
+    ('${LAST}', 139.7, 35.7, 'food', '76', null, 0.6),
+    ('${LAST}', 139.8, 35.8, null, null, null, 1)
+  ) t(mesh_code, longitude, latitude, category, industry_code, industry_detail_code, count_weight)`,
   // 2 行目は秘匿の町丁目
   population_by_age_and_small_area: `with a as (select unnest(['${FIRST}', '${LAST}']) as mesh_250m_code, unnest([7, null]) as n)
     select mesh_250m_code, 139.5::double as longitude, 35.5::double as latitude,

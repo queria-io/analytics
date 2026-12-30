@@ -101,21 +101,39 @@ describe("insideOf", () => {
 });
 
 describe("facilitiesOf", () => {
-  it("adds the counts of whole meshes and counts the points inside in edge meshes", () => {
+  it("adds the counts of whole meshes and sums count_weight of the points inside in edge meshes", () => {
     const shares = [
       { code: "5339452611", share: 0.5 },
       { code: "5339452612", share: 1 },
     ];
     const rows = [
       { mesh_code: "5339452611", facility_count: 9n, food_count: 4n },
-      { mesh_code: "5339452612", facility_count: 3n, food_count: 1n, census_population: 50n },
+      { mesh_code: "5339452612", facility_count: 3.2, food_count: 1.2, census_population: 50n },
     ];
     const points = [
-      { mesh_code: "5339452611", longitude: 0.2, latitude: 0.2, category: "food" },
-      { mesh_code: "5339452611", longitude: 0.3, latitude: 0.2, category: null },
-      { mesh_code: "5339452611", longitude: 1.5, latitude: 0.2, category: "food" },
+      {
+        mesh_code: "5339452611",
+        longitude: 0.2,
+        latitude: 0.2,
+        category: "food",
+        count_weight: 0.6,
+      },
+      { mesh_code: "5339452611", longitude: 0.3, latitude: 0.2, category: null, count_weight: 1 },
+      {
+        mesh_code: "5339452611",
+        longitude: 1.5,
+        latitude: 0.2,
+        category: "food",
+        count_weight: 0.6,
+      },
       // 丸ごと入るメッシュの点はメッシュの件数で数えているので、二重に数えない
-      { mesh_code: "5339452612", longitude: 0.2, latitude: 0.2, category: "food" },
+      {
+        mesh_code: "5339452612",
+        longitude: 0.2,
+        latitude: 0.2,
+        category: "food",
+        count_weight: 0.6,
+      },
     ];
 
     expect(facilitiesOf(shares, rows, points, square)).toMatchObject({
