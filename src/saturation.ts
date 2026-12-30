@@ -19,8 +19,15 @@ import { FACILITY_TABLE, insideOf, MESH_TABLE, readRows } from "./stats";
 
 export const INDUSTRY_TABLE = "profile.indicators_by_industry";
 
-/** 店 1 件 */
-export type Store = { mesh_code: string; longitude: number; latitude: number };
+/** 店 1 件。count_weight は店の数を数えるときに合計する値 (0〜1)。飲食店は今も営業している見込み、ほかは 1 */
+export type Store = {
+  mesh_code: string;
+  longitude: number;
+  latitude: number;
+  count_weight: number;
+};
+
+const weightOf = (stores: Store[]) => stores.reduce((s, p) => s + p.count_weight, 0);
 
 /** 業種ごとの全国の店の数と、全国の需要の合計 (profile.indicators_by_industry の 1 行) */
 export type Industry = {
@@ -159,10 +166,10 @@ export const cellsInside = (area: MultiPolygon): Cell[] => {
     });
 };
 
-/** 範囲の中に位置がある店の数 */
+/** 範囲の中に位置がある店の数 (count_weight の合計を整数に丸めたもの) */
 export const storesIn = (stores: Store[], area: MultiPolygon): number => {
   const inside = insideOf(area);
-  return stores.filter((s) => inside([s.longitude, s.latitude])).length;
+  return Math.round(weightOf(stores.filter((s) => inside([s.longitude, s.latitude]))));
 };
 
 /**
@@ -199,16 +206,20 @@ export type SaturationValue = {
 
 type Measure = (at: { lng: number; lat: number }) => SaturationValue;
 
+/** The ratios use the sum of count_weight as is; only the returned number of stores is rounded */
 const valueOf = (
   demand: number,
-  stores: number,
+  weight: number,
   nationalPerStore: number | null,
 ): SaturationValue => {
+  // Running totals leave tiny floating-point errors, so drop them before dividing
+  const stores = round(weight, 6);
   const after = demand / (stores + 1);
+  const count = Math.round(stores);
   return {
     demand: Math.round(demand),
-    stores,
-    per_store: stores ? Math.round(demand / stores) : null,
+    stores: count,
+    per_store: count ? Math.round(demand / stores) : null,
     per_store_after_entry: Math.round(after),
     national_ratio: nationalPerStore ? round(after / nationalPerStore, 2) : null,
   };
@@ -236,9 +247,11 @@ const measureOf = (
     const d = around
       .filter((n) => distance(centerOf(n), at) <= catchment)
       .reduce((s, n) => s + (demand.get(meshCode(n, 250)) ?? 0), 0);
-    const s = around
-      .flatMap((n) => storesByCell.get(key(n)) ?? [])
-      .filter((p) => distance({ lng: p.longitude, lat: p.latitude }, at) <= catchment).length;
+    const s = weightOf(
+      around
+        .flatMap((n) => storesByCell.get(key(n)) ?? [])
+        .filter((p) => distance({ lng: p.longitude, lat: p.latitude }, at) <= catchment),
+    );
     return valueOf(d, s, nationalPerStore);
   };
 };
@@ -272,7 +285,7 @@ const demandAround = (catchment: number, demand: Map<string, number | null>) => 
 };
 
 /**
- * The number of stores within catchment m of the center of each target. A store reaches one run of columns per row, so
+ * The sum of count_weight of the stores within catchment m of the center of each target. A store reaches one run of columns per row, so
  * it is added where the run starts and taken off where it ends, and the running totals of the row are the counts
  */
 const storesAround = (catchment: number, targets: Cell[], stores: Store[]) => {
@@ -282,7 +295,7 @@ const storesAround = (catchment: number, targets: Cell[], stores: Store[]) => {
   });
   const byRow = new Map(rows);
   const n = Math.ceil(catchment / (CELL.lat * M_PER_DEG_LAT));
-  for (const { longitude: lng, latitude: lat } of stores) {
+  for (const { longitude: lng, latitude: lat, count_weight: weight } of stores) {
     const cy = cellOf(lng, lat)[1];
     for (let y = cy - n; y <= cy + n; y++) {
       const row = byRow.get(y);
@@ -292,8 +305,8 @@ const storesAround = (catchment: number, targets: Cell[], stores: Store[]) => {
       const start = countBelow(row.xs, Math.ceil((lng - dLng) / CELL.lng - 0.5));
       const end = countBelow(row.xs, Math.floor((lng + dLng) / CELL.lng - 0.5) + 1);
       if (start >= end) continue;
-      row.changes[start] += 1;
-      if (end < row.changes.length) row.changes[end] -= 1;
+      row.changes[start] += weight;
+      if (end < row.changes.length) row.changes[end] -= weight;
     }
   }
   const counts = new Map(
@@ -399,14 +412,22 @@ export const fromSaturationDataset = (dataset: string, origin: DataOrigin = {}):
           store,
           files(FACILITY_TABLE),
           codes,
-          ["mesh_code", "longitude", "latitude", "industry_code", "industry_detail_code"],
+          [
+            "mesh_code",
+            "longitude",
+            "latitude",
+            "industry_code",
+            "industry_detail_code",
+            "count_weight",
+          ],
           "span",
           (r) => wanted.has(String(r.industry_code)) || wanted.has(String(r.industry_detail_code)),
         );
-        return rows.map(({ mesh_code, longitude, latitude }) => ({
+        return rows.map(({ mesh_code, longitude, latitude, count_weight }) => ({
           mesh_code,
           longitude,
           latitude,
+          count_weight,
         }));
       },
       industries: async (codes) => {
