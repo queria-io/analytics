@@ -164,8 +164,8 @@ pnpm self-host
 
 `https://analytics.<アカウントのサブドメイン>.workers.dev` で API が動きます。設定は [`cloudflare.config.ts`](cloudflare.config.ts) の `self-host` にあります。
 
-- `pnpm mirror` は [`fdl mirror`](https://fdl.queria.io/reference/cli#fdl-mirror) で、経路タイル（`queria/routes`）と、250m メッシュのテーブル（`queria/area_profile`）の今のバージョンを `s3://analytics-data/datasets/<データセット>/` にコピーします。data.queria.io への要求は 1 分に 200 回までに間引くので、トークンなしの上限（IP アドレスごとに 1 分 300 回）の中でコピーできます。バケット名を変えるときは `R2_BUCKET` に入れ、`cloudflare.config.ts` の `self-host` の R2 バケット名も合わせます
-- Queria のデータは更新されます。最新のデータにするのは必要なときだけで構いません。そのときは `pnpm mirror` をもう一度実行します。コピー済みのファイルは飛ばすので、新しいファイルだけをコピーします。`pnpm mirror --prune` で、今のバージョンが使わない古いファイルをバケットから消せます
+- `pnpm mirror` は、経路タイル（`queria/routes`）と、250m メッシュのテーブル（`queria/area_profile`）の今のバージョンを `mirror/` に写してから `s3://analytics-data/datasets/<データセット>/` にコピーします。data.queria.io への要求は 1 分に 240 回までに間引くので、トークンなしの上限（IP アドレスごとに 1 分 300 回）の中でコピーできます。バケット名を変えるときは `R2_BUCKET` に入れ、`cloudflare.config.ts` の `self-host` の R2 バケット名も合わせます
+- Queria のデータは更新されます。最新のデータにするのは必要なときだけで構いません。そのときは `pnpm mirror` をもう一度実行します。コピー済みのファイルは飛ばすので、新しいファイルだけをコピーします。前のバージョンだけが使うファイルはバケットに残ります
 - `/v1/stats` の `year` は、初めの設定では使えません（400 を返します）。使うときは `scripts/mirror.sh` のデータセットに `queria/population_estimates` を加え、`cloudflare.config.ts` の `self-host` の `env` に `ESTIMATES_DATASET` を加えます。このデータセットには建物ごとの推計なども入っているので、コピーは大きくなります
 - データの更新は自分で行います。その代わり、API の呼び出しに Queria への依存も料金もありません
 - 同じアカウントに routes（`routes-data`）をセルフホスト済みなら、同じバケットを指して `pnpm mirror` を共用できます。`cloudflare.config.ts` の `self-host` の R2 バケット名を `routes-data` に変えます
