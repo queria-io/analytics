@@ -24,8 +24,8 @@ importers:
         specifier: ^4.5.0
         version: 4.5.0
       static-db-builder:
-        specifier: 0.21.0
-        version: 0.21.0(@queria-io/fdl@0.35.0)
+        specifier: 0.22.0
+        version: 0.22.0(@queria-io/fdl@0.35.0)
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -1159,8 +1159,8 @@ packages:
   stackback@0.0.2:
     resolution: {integrity: sha512-1XMJE5fQo1jGH6Y/7ebnwPOBEkIEnT4QF32d5R1+VXdXveM0IBMJt8zfaxX1P3QhVwrYe+576+jkANtSS2mBbw==}
 
-  static-db-builder@0.21.0:
-    resolution: {integrity: sha512-VrR05TPJC+JdgYmPxTCP3C99tBG0tG+T5Pyfa2giD4npHI9BLkbuQTWExnOXwYWg7ap8YbNL+sWxkI6G41xt0Q==}
+  static-db-builder@0.22.0:
+    resolution: {integrity: sha512-3r1sUCOSR2MSyLtk8ie2ePEHBmru4ksb0mMEvfbkEALPbt1ul/cjNZDfinuCegLjLzY58XywZYUN7graHGEIpw==}
     engines: {node: '>=22.18'}
     hasBin: true
     peerDependencies:
@@ -2220,7 +2220,7 @@ snapshots:
 
   stackback@0.0.2: {}
 
-  static-db-builder@0.21.0(@queria-io/fdl@0.35.0):
+  static-db-builder@0.22.0(@queria-io/fdl@0.35.0):
     dependencies:
       '@duckdb/node-api': 2.0.0-r.1
       aws4fetch: 1.0.20

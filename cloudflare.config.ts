@@ -34,6 +34,8 @@ export default defineConfig(({ mode }) => {
         worker: {
           name: "queria-analytics-stg",
           compatibilityDate,
+          // 索引を標準の Zstandard (node:zlib) で展開する。無いと JavaScript で展開し、CPU 時間が増える
+          compatibilityFlags: ["nodejs_compat"],
           entrypoint,
           workersDev: false,
           previewUrls: false,
