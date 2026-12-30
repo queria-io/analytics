@@ -19,7 +19,7 @@ import { FACILITY_TABLE, insideOf, MESH_TABLE, readRows } from "./stats";
 
 export const INDUSTRY_TABLE = "profile.indicators_by_industry";
 
-/** 店 1 件。count_weight は店の数を数えるときに合計する値 (0〜1)。飲食店は今も営業している見込み、ほかは 1 */
+/** 店 1 件。count_weight は店の数を数えるときに合計する値 (0〜1)。飲食店は、届け出ずにやめた店と、台帳にも地図にも無い店を割合で見込んだ重み。ほかは 1 */
 export type Store = {
   mesh_code: string;
   longitude: number;

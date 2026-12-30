@@ -56,7 +56,7 @@ export type FacilityPoint = {
   longitude: number;
   latitude: number;
   category: string | null;
-  /** 件数を数えるときに合計する値 (0〜1)。飲食店は今も営業している見込み、ほかは 1 */
+  /** 件数を数えるときに合計する値 (0〜1)。飲食店は、届け出ずにやめた店と、台帳にも地図にも無い店を割合で見込んだ重み。ほかは 1 */
   count_weight: number;
 };
 
@@ -97,7 +97,7 @@ export const conditionRowOf =
     ...Object.fromEntries(
       Object.entries(FILTER_UNITS[unit].columns).map(([name, column]) => [
         name,
-        // 施設の件数は飲食店の見込みを足した小数なので、索引 (sdb.config.ts) と同じく整数に丸める
+        // 施設の件数は飲食店の重みを足した小数なので、索引 (sdb.config.ts) と同じく整数に丸める
         row[column] == null
           ? null
           : name === "facilities"
