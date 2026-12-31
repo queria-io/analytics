@@ -1,0 +1,71 @@
+import { expect, it } from "vitest";
+import { fromDataset } from "../src/source";
+import iceberg from "./iceberg.json";
+
+// FDL bcc0182。必要な表だけを保存し、経路タイル3行のうち old を削除した。
+const data = new Map(
+  Object.entries(iceberg).map(([key, value]) => [
+    key,
+    Uint8Array.from(atob(value), (c) => c.charCodeAt(0)).buffer,
+  ]),
+);
+const dataset = "queria/routes";
+const base = `https://data.queria.io/datasets/${dataset}/`;
+const load = (files: Map<string, ArrayBuffer>) =>
+  fromDataset(dataset, {
+    fetch: async (input, init) => {
+      const url = String(input);
+      if (!url.startsWith(base)) throw new Error(url);
+      const file = files.get(url.slice(base.length));
+      if (!file) return new Response(null, { status: 404 });
+      return new Response(init?.method === "HEAD" ? null : file, {
+        headers: { "content-length": String(file.byteLength) },
+      });
+    },
+  })();
+
+it("Iceberg の経路タイルで削除済みの移動手段を除く", async () => {
+  const { network } = await load(data);
+  expect(network("walk")).toBeDefined();
+  expect(() => network("old")).toThrow("no archive old");
+});
+
+it("旧形式の経路タイルは Iceberg を読まずに開く", async () => {
+  const id = "01a2a7cb-b16d-7c09-b116-bf63421c36b1";
+  const path = `commits/${id}.json`;
+  const key = "tables/tilesets/tilesets/a.parquet";
+  const file = [...data].find(([k]) => k.endsWith(".parquet"))?.[1];
+  if (!file) throw Error("Missing fixture");
+  const json = (o: unknown) => Uint8Array.from(new TextEncoder().encode(JSON.stringify(o))).buffer;
+  const { network } = await load(
+    new Map([
+      [
+        "datapackage.json",
+        json({ resources: [{ path, "fdl:version": "1.0.0", "fdl:commit": id }] }),
+      ],
+      [
+        path,
+        json({
+          $schema: "https://fdl.queria.io/profiles/2/datapackage.json",
+          "fdl:commit": id,
+          created: "2026-12-24T00:00:00Z",
+          resources: [
+            {
+              name: "tilesets.tilesets",
+              "fdl:files": [{ path: key, rows: 3, bytes: file.byteLength }],
+              schema: {
+                fields: [
+                  { name: "name", "fdl:id": 1, "fdl:type": "varchar" },
+                  { name: "sha256", "fdl:id": 2, "fdl:type": "varchar" },
+                ],
+              },
+            },
+          ],
+        }),
+      ],
+      [key, file],
+    ]),
+  );
+  expect(network("walk")).toBeDefined();
+  expect(network("old")).toBeDefined();
+});

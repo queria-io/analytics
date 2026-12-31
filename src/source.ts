@@ -16,7 +16,7 @@ import {
   type Store,
   tableFiles,
   type Version,
-} from "@queria-io/fdl";
+} from "@queria-io/fdl-files";
 import { type Network, type NetworkOptions, pmtilesNetwork } from "@queria-io/routes";
 
 export const TILES_TABLE = "tilesets.tilesets";
@@ -57,7 +57,7 @@ export const fromDataset = (
 ): ((waitUntil?: (p: Promise<unknown>) => void) => Promise<Loaded>) => {
   const store = datasetStore(dataset, origin);
   // tilesets.tilesets を読み終えたものだけを、同じ isolate のほかのリクエストと共有する
-  const followed = follow(store, async (v): Promise<Loaded> => {
+  const load = async (v: Version): Promise<Loaded> => {
     const byName = await archives(store, v);
     return {
       version: versionName("routes", v),
@@ -72,6 +72,7 @@ export const fromDataset = (
           networkOptions,
         ),
     };
-  });
+  };
+  const followed = follow(store, load, "latest", [TILES_TABLE]);
   return async (waitUntil) => (await followed(waitUntil)).value;
 };
