@@ -1,13 +1,7 @@
 // Reading a Queria dataset (published with FDL v2) by name. Workers never read R2 with the dataset's storage key:
 // in production they read data.queria.io through the data-gateway service binding (entrypoint Internal),
 // in pnpm dev the public URL, and when self-hosted a copy in their own R2 bucket under datasets/<dataset>/.
-import {
-  type HttpOptions,
-  httpStore,
-  r2Store,
-  type Store,
-  type Version,
-} from "@queria-io/fdl-files";
+import { type HttpOptions, httpStore, r2Store, type Store, type Version } from "../snapshot";
 
 import { Unavailable } from "./errors";
 

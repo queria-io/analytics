@@ -19,9 +19,12 @@
   },
   "dependencies": {
     "@hono/zod-openapi": "^1.6.3",
-    "@queria-io/fdl-files": "github:queria-io/fdl-js#b2f291fa18f61d5a624dfcd2745e4bf780774d04&path:/packages/files",
+    "@queria-io/fdl": "0.37.0",
     "@queria-io/routes": "^0.4.0",
+    "fzstd": "0.1.1",
     "hono": "^4.13.14",
+    "hyparquet": "1.35.4",
+    "icebird": "0.10.10",
     "pmtiles": "^4.5.0",
     "static-db-builder": "0.27.0",
     "zod": "^4.6.7"
@@ -29,7 +32,6 @@
   "devDependencies": {
     "@cloudflare/vite-plugin": "^2.0.3",
     "@cloudflare/workers-types": "^5.20261014.1",
-    "@queria-io/fdl": "0.37.0",
     "@types/node": "26.6.12",
     "cf": "1.1.0",
     "oxfmt": "^0.73.0",

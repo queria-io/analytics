@@ -157,6 +157,8 @@ export AWS_SECRET_ACCESS_KEY=…
 
 データをコピーして、デプロイします。
 
+ミラーには `fdl mirror` が使える FDL CLI を PATH に入れてください。旧ミラーがある場合は別の場所に退避し、初回は空のフォルダに取得します。`.fdl-mirror/` はローカル専用で、R2 に同期しません。
+
 ```bash
 pnpm mirror
 pnpm self-host

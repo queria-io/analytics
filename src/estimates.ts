@@ -1,7 +1,7 @@
 // 範囲の中の各年1月1日の推計人口 (stats の year)。Queria の population_estimates データセットの
 // current_population.population_by_mesh_250m (250m メッシュ × 年ごとに 1 行) を合計する。国勢調査の値とは別の推計なので、
 // 応答では census と分けて返す。端のメッシュは census と同じ割合 (cells.ts の populationShares) で按分する
-import { type DataFile, follow, tableFiles, type Version } from "@queria-io/fdl-files";
+import { type DataFile, follow, tableFiles, type Version } from "./snapshot";
 import type { MeshShare } from "@queria-io/routes";
 
 import { type DataOrigin, datasetStore, versionName } from "./api/dataset";

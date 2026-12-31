@@ -8,7 +8,7 @@ import {
   readRows as readParquetRows,
   tableFiles,
   type Version,
-} from "@queria-io/fdl-files";
+} from "./snapshot";
 import { type Cell, meshCell, meshCode, type MultiPolygon } from "@queria-io/routes";
 
 import { type DataOrigin, datasetStore, versionName } from "./api/dataset";

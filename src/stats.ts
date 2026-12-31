@@ -15,7 +15,7 @@ import {
   type Store,
   tableFiles,
   type Version,
-} from "@queria-io/fdl-files";
+} from "./snapshot";
 import type { MeshShare, MultiPolygon } from "@queria-io/routes";
 
 import {

@@ -16,15 +16,24 @@ importers:
       '@hono/zod-openapi':
         specifier: ^1.6.3
         version: 1.6.3(hono@4.13.23)(zod@4.6.7)
-      '@queria-io/fdl-files':
-        specifier: github:queria-io/fdl-js#b2f291fa18f61d5a624dfcd2745e4bf780774d04&path:/packages/files
-        version: https://codeload.github.com/queria-io/fdl-js/tar.gz/b2f291fa18f61d5a624dfcd2745e4bf780774d04#path:/packages/files
+      '@queria-io/fdl':
+        specifier: 0.37.0
+        version: 0.37.0
       '@queria-io/routes':
         specifier: ^0.4.0
         version: 0.4.0
+      fzstd:
+        specifier: 0.1.1
+        version: 0.1.1
       hono:
         specifier: ^4.13.14
         version: 4.13.23
+      hyparquet:
+        specifier: 1.35.4
+        version: 1.35.4
+      icebird:
+        specifier: 0.10.10
+        version: 0.10.10
       pmtiles:
         specifier: ^4.5.0
         version: 4.5.0
@@ -41,9 +50,6 @@ importers:
       '@cloudflare/workers-types':
         specifier: ^5.20261014.1
         version: 5.20261201.1
-      '@queria-io/fdl':
-        specifier: 0.37.0
-        version: 0.37.0
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12
@@ -752,10 +758,6 @@ packages:
 
   '@poppinss/exception@1.2.3':
     resolution: {integrity: sha512-dCED+QRChTVatE9ibtoaxc+WkdzOSjYTKi/+uacHWIsfodVfpsueo3+DKpgU5Px8qXjgmXkSvhXvSCz3fnP9lw==}
-
-  '@queria-io/fdl-files@https://codeload.github.com/queria-io/fdl-js/tar.gz/b2f291fa18f61d5a624dfcd2745e4bf780774d04#path:/packages/files':
-    resolution: {path: /packages/files, tarball: https://codeload.github.com/queria-io/fdl-js/tar.gz/b2f291fa18f61d5a624dfcd2745e4bf780774d04}
-    version: 0.0.0
 
   '@queria-io/fdl-js@0.20.1':
     resolution: {integrity: sha512-1OoKboqsN8wKQewU+r2Xyt3o4xbwKkCarAdRMk/q1o67UK01hSzz9IoojZop55+1Yqa0mUYnIa9NkRYS4TPcdw==}
@@ -1838,15 +1840,6 @@ snapshots:
       supports-color: 10.2.2
 
   '@poppinss/exception@1.2.3': {}
-
-  '@queria-io/fdl-files@https://codeload.github.com/queria-io/fdl-js/tar.gz/b2f291fa18f61d5a624dfcd2745e4bf780774d04#path:/packages/files':
-    dependencies:
-      '@queria-io/fdl': 0.37.0
-      fzstd: 0.1.1
-      hyparquet: 1.35.4
-      icebird: 0.10.10
-    transitivePeerDependencies:
-      - '@aws-sdk/credential-providers'
 
   '@queria-io/fdl-js@0.20.1':
     dependencies:

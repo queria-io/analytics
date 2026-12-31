@@ -4,8 +4,8 @@
 set -e
 bucket="${R2_BUCKET:-analytics-data}"
 for dataset in queria/routes queria/area_profile; do
-  node scripts/mirror.mjs "$dataset" "mirror/$dataset"
+  fdl mirror "https://data.queria.io/datasets/$dataset/" "mirror/$dataset"
   # 一覧 (datapackage.json) は最後に置く。途中で止まっても、そろっていないバージョンは読まれない
-  uvx --from awscli aws s3 sync --no-progress "mirror/$dataset/" "s3://$bucket/datasets/$dataset/" --exclude datapackage.json
+  uvx --from awscli aws s3 sync --no-progress "mirror/$dataset/" "s3://$bucket/datasets/$dataset/" --exclude datapackage.json --exclude ".fdl-mirror/*"
   uvx --from awscli aws s3 cp "mirror/$dataset/datapackage.json" "s3://$bucket/datasets/$dataset/datapackage.json"
 done
