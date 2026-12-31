@@ -1,10 +1,10 @@
 // 250m メッシュ・施設・町丁目・市区町村・業種の表の索引を作る設定。sdb deploy が R2 に置き、src/index-tables.ts が読む
-import type { SourcePlugin } from "static-db-builder/build";
+import { fdlSource } from "@queria-io/fdl-files/sdb";
+import { describeSource, type SourcePlugin } from "static-db-builder/build";
 import type { Config } from "static-db-builder/config";
 import { all } from "static-db-builder/engine/parquet";
 import { exact } from "static-db-builder/engine/sstable";
 import { r2 } from "static-db-builder/host/r2";
-import { fdl } from "static-db-builder/source/fdl";
 import { views } from "static-db-builder/source/views";
 
 import {
@@ -17,6 +17,8 @@ import {
   FILTER_UNITS,
   PERCENTILE_COLUMNS,
 } from "./src/columns.ts";
+
+const fdl = fdlSource(describeSource);
 
 /** 人数と件数の列。BIGINT は索引に文字列で入り、読むたびに変換がいるので INTEGER にする */
 const integers = (columns: readonly string[]) => columns.map((c) => `${c}::integer as ${c}`);
