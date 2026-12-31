@@ -23,12 +23,13 @@
     "@queria-io/routes": "^0.4.0",
     "hono": "^4.13.14",
     "pmtiles": "^4.5.0",
-    "static-db-builder": "0.22.0",
+    "static-db-builder": "0.27.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "^2.0.3",
     "@cloudflare/workers-types": "^5.20261014.1",
+    "@queria-io/fdl": "0.37.0",
     "@types/node": "26.6.12",
     "cf": "1.1.0",
     "oxfmt": "^0.73.0",

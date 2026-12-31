@@ -120,6 +120,13 @@ describe("fromIndex", () => {
     });
   }, 60_000);
 
+  it("builds the index contract expected by the deployed reader", async () => {
+    const built = await readFile(join(OUT, "sdb.generated.ts"), "utf8");
+    expect(built).toBe(
+      await readFile(join(import.meta.dirname, "../src/sdb.generated.ts"), "utf8"),
+    );
+  });
+
   it("returns the rows of the given meshes and leaves out meshes without rows", async () => {
     const tables = await fromIndex(io)();
     expect(tables.version).toBe("area_profile-20261224-01234567");
