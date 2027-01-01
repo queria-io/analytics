@@ -15,7 +15,7 @@ import {
   type Store,
   tableFiles,
   type Version,
-} from "@queria-io/fdl";
+} from "./snapshot";
 import type { MeshShare, MultiPolygon } from "@queria-io/routes";
 
 import {
@@ -56,7 +56,7 @@ export type FacilityPoint = {
   longitude: number;
   latitude: number;
   category: string | null;
-  /** 件数を数えるときに合計する値 (0〜1)。飲食店は今も営業している見込み、ほかは 1 */
+  /** 件数を数えるときに合計する値 (0〜1)。飲食店は、届け出ずにやめた店と、台帳にも地図にも無い店を割合で見込んだ重み。ほかは 1 */
   count_weight: number;
 };
 
@@ -97,7 +97,7 @@ export const conditionRowOf =
     ...Object.fromEntries(
       Object.entries(FILTER_UNITS[unit].columns).map(([name, column]) => [
         name,
-        // 施設の件数は飲食店の見込みを足した小数なので、索引 (sdb.config.ts) と同じく整数に丸める
+        // 施設の件数は飲食店の重みを足した小数なので、索引 (sdb.config.ts) と同じく整数に丸める
         row[column] == null
           ? null
           : name === "facilities"
@@ -343,7 +343,7 @@ export const readRows = async <T extends object>(
 /** Queria のデータセットの最新のバージョンの profile.indicators_by_mesh_250m と profile.facilities を読む */
 export const fromMeshDataset = (dataset: string, origin: DataOrigin = {}): LoadMeshes => {
   const store = datasetStore(dataset, origin);
-  const followed = follow(store, (v: Version): MeshTable => {
+  const load = (v: Version): MeshTable => {
     const meshFiles = tableFiles(v, MESH_TABLE);
     if (!meshFiles) throw new Unavailable(`${MESH_TABLE} is missing`);
     // 施設の点の表は facilities を求められたときだけ読む。無いバージョンでも census と meshes は返す
@@ -433,6 +433,13 @@ export const fromMeshDataset = (dataset: string, origin: DataOrigin = {}): LoadM
         return rows.flat().map((r) => r.mesh_code);
       },
     };
-  });
+  };
+  const followed = follow(store, load, "latest", [
+    MESH_TABLE,
+    FACILITY_TABLE,
+    AGE_TABLE,
+    SMALL_AREA_TABLE,
+    CITY_TABLE,
+  ]);
   return async (waitUntil) => (await followed(waitUntil)).value;
 };

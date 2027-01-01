@@ -14,8 +14,14 @@ const STATS_DATASET = bindings.text("queria/area_profile");
 // 年ごとの推計人口。current_population.population_by_mesh_250m を読む (src/estimates.ts)
 const ESTIMATES_DATASET = bindings.text("queria/population_estimates");
 // data.queria.io は同じゾーンの Worker route なので、fetch ではなくサービスバインディングで呼ぶ。
-// entrypoint の Internal は Queria の API の Worker 用の入口で、トークンなしで公開データを読める
-const DATA_GATEWAY = bindings.worker({ worker: "queria-data-gateway", exportName: "Internal" });
+// entrypoint の Internal は Queria の API の Worker 用の入口で、トークンなしで公開データを読める。
+// premiumTables は、公開のデータセットの中で配布を限った表も読めるようにする印。この Worker は表の行やファイルを
+// 返さず、範囲の合計などの計算の結果だけを返す。行をそのまま返すエンドポイントを足すときは、この印を外す
+const DATA_GATEWAY = bindings.worker({
+  worker: "queria-data-gateway",
+  exportName: "Internal",
+  props: { premiumTables: true },
+});
 // 呼び出しのログ (URL に地点が入る) は残さない
 const observability = {
   enabled: true,
@@ -34,6 +40,8 @@ export default defineConfig(({ mode }) => {
         worker: {
           name: "queria-analytics-stg",
           compatibilityDate,
+          // 索引を標準の Zstandard (node:zlib) で展開する。無いと JavaScript で展開し、CPU 時間が増える
+          compatibilityFlags: ["nodejs_compat"],
           entrypoint,
           workersDev: false,
           previewUrls: false,

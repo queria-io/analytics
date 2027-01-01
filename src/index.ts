@@ -8,6 +8,7 @@ import {
   apiApp,
   ErrorSchema,
   reject,
+  rows,
   SourceSchema,
   waitUntilOf,
 } from "./api/app";
@@ -250,7 +251,9 @@ export const makeApp = (
   loadSaturation: (env: Env) => LoadSaturation = saturationFromQueria,
   loadEstimates: (env: Env) => LoadEstimates | undefined = estimatesFromQueria,
 ) => {
-  const app = apiApp<{ Bindings: Env }>("analytics");
+  const app = apiApp<{ Bindings: Env }>("analytics", undefined, {
+    units: { "/v1/stats": (body) => rows(body.points, POINTS_LIMITS.points) },
+  });
 
   const Source = SourceSchema;
 
@@ -307,7 +310,7 @@ export const makeApp = (
         .optional()
         .openapi({
           description:
-            "範囲の中の閉店を除いた店舗・施設の件数 (Queria の poi)。範囲に丸ごと入る 250m メッシュはメッシュの件数を足し、端のメッシュは施設の位置が範囲に入るかで数える。facility_count は全体、ほかは飲食・食料品・買い物・医療・教育。飲食店は今も営業している見込み (0〜1) を合計し、整数に丸める",
+            "範囲の中の閉店を除いた店舗・施設の件数 (Queria の poi)。範囲に丸ごと入る 250m メッシュはメッシュの件数を足し、端のメッシュは施設の位置が範囲に入るかで数える。facility_count は全体、ほかは飲食・食料品・買い物・医療・教育。飲食店は、届け出ずにやめた店と、台帳にも地図にも無い店を割合で見込んだ重み (0〜1) を合計し、整数に丸める",
         }),
       estimates: z
         .object({
@@ -338,7 +341,7 @@ export const makeApp = (
         .optional()
         .openapi({
           description:
-            "industry を渡したとき。範囲の中に位置がある、その業種の閉店を除いた店の数 (複数の業種は合計)。飲食店は今も営業している見込み (0〜1) を合計し、整数に丸める",
+            "industry を渡したとき。範囲の中に位置がある、その業種の閉店を除いた店の数 (複数の業種は合計)。飲食店は、届け出ずにやめた店と、台帳にも地図にも無い店を割合で見込んだ重み (0〜1) を合計し、整数に丸める",
         }),
       meshes: z
         .array(
@@ -924,7 +927,7 @@ export const makeApp = (
       `points と radius か isochrone: 地点 (${POINTS_LIMITS.points} 地点まで) のそれぞれに同じ条件の円か到達圏を取り、地点ごとの値を並べた FeatureCollection を返す (候補地の比較)。どの値をどれだけ重く見るかは使う側で決める。`,
       `車 30 分の到達圏と同程度の読み込み量に抑えるため、市区町村に含まれる範囲と多角形の外接矩形はそれぞれ 250m メッシュ ${AREA_LIMITS.meshes.toLocaleString()} 個 (約 ${Math.round((AREA_LIMITS.meshes * 0.0625) / 10) * 10}km²) まで。辺の交差を検査するため、頂点は ${AREA_LIMITS.vertices.toLocaleString()} 個まで。`,
       `到達圏の計算時間とメモリは分数の 2 乗にほぼ比例するため、地点ごとの (分数 ÷ 分数の上限)² の合計を徒歩 ${POINTS_LIMITS.walk}、車 ${POINTS_LIMITS.car} までにする (車 ${MODES.car.maxMinutes} 分なら ${POINTS_LIMITS.car} 地点、${MODES.car.maxMinutes / 2} 分なら ${POINTS_LIMITS.car * 4} 地点)。道路網の対象外の地点や道に寄せられない地点は範囲が空で、値は 0 になる。`,
-      "回数の上限は 1 回の呼び出しで 1 回と数える。",
+      "月の利用量は points の地点 1 つを 1 回と数える (points が無ければ 1 回)。1 分あたりの回数の上限は 1 回の呼び出しで 1 回と数える。",
     ].join(""),
     request: {
       body: { content: { "application/json": { schema: StatsRequest } }, required: true },
@@ -1579,7 +1582,7 @@ export const makeApp = (
     "範囲の中に中心がある 250m メッシュを、需要に対して業種の店・施設が少ない順 (飽和度の低い順) に並べる。店に限らず、医療・介護・教育などの施設も業種で選べる。",
     "メッシュごとに、中心から catchment_radius 以内の需要 (国勢調査の人口・年齢区分・世帯数) と業種の店の数を数え、もう 1 店出したときの 1 店あたりの需要 (需要 ÷ (店の数 + 1)) の大きい順に返す。",
     "客も店も範囲と市区町村の境を越えて数える。需要は住む人だけで、通勤・通学の人や駅の乗降客は入らない。",
-    "店は Queria の poi (自治体の台帳・公的な施設一覧・公式の店舗一覧・Overture Maps を突き合わせたもの) の閉店を除いた店舗・施設。飲食店は今も営業している見込み (0〜1) の合計で数え、店の数は整数に丸めて返す。1 店あたりの需要は丸める前の値で計算する。",
+    "店は Queria の poi (自治体の台帳・公的な施設一覧・公式の店舗一覧・Overture Maps を突き合わせたもの) の閉店を除いた店舗・施設。飲食店は、届け出ずにやめた店と、台帳にも地図にも無い店を割合で見込んだ重み (0〜1) の合計で数え、店の数は整数に丸めて返す。1 店あたりの需要は丸める前の値で計算する。",
     `各商圏の需要と店のデータをメモリに収めるため、並べるメッシュは ${SATURATION_LIMITS.meshes.toLocaleString()} 個、catchment_radius は ${SATURATION_LIMITS.catchment.toLocaleString()} まで。`,
   ].join("");
 

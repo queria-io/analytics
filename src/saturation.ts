@@ -8,7 +8,7 @@ import {
   readRows as readParquetRows,
   tableFiles,
   type Version,
-} from "@queria-io/fdl";
+} from "./snapshot";
 import { type Cell, meshCell, meshCode, type MultiPolygon } from "@queria-io/routes";
 
 import { type DataOrigin, datasetStore, versionName } from "./api/dataset";
@@ -19,7 +19,7 @@ import { FACILITY_TABLE, insideOf, MESH_TABLE, readRows } from "./stats";
 
 export const INDUSTRY_TABLE = "profile.indicators_by_industry";
 
-/** 店 1 件。count_weight は店の数を数えるときに合計する値 (0〜1)。飲食店は今も営業している見込み、ほかは 1 */
+/** 店 1 件。count_weight は店の数を数えるときに合計する値 (0〜1)。飲食店は、届け出ずにやめた店と、台帳にも地図にも無い店を割合で見込んだ重み。ほかは 1 */
 export type Store = {
   mesh_code: string;
   longitude: number;
@@ -386,7 +386,7 @@ const num = (v: unknown) => (v == null ? null : Number(v));
 /** Queria のデータセットの最新のバージョンの、/v1/saturation が読む 3 つの表 */
 export const fromSaturationDataset = (dataset: string, origin: DataOrigin = {}): LoadSaturation => {
   const store = datasetStore(dataset, origin);
-  const followed = follow(store, (v: Version): SaturationTable => {
+  const load = (v: Version): SaturationTable => {
     const files = (table: string) => {
       const found = tableFiles(v, table);
       if (!found) throw new Unavailable(`${table} is missing`);
@@ -456,6 +456,7 @@ export const fromSaturationDataset = (dataset: string, origin: DataOrigin = {}):
         );
       },
     };
-  });
+  };
+  const followed = follow(store, load, "latest", [MESH_TABLE, FACILITY_TABLE, INDUSTRY_TABLE]);
   return async (waitUntil) => (await followed(waitUntil)).value;
 };
