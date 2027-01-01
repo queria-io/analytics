@@ -15,7 +15,7 @@ import {
   type Store,
   tableFiles,
   type Version,
-} from "@queria-io/fdl";
+} from "./snapshot";
 import type { MeshShare, MultiPolygon } from "@queria-io/routes";
 
 import {
@@ -343,7 +343,7 @@ export const readRows = async <T extends object>(
 /** Queria のデータセットの最新のバージョンの profile.indicators_by_mesh_250m と profile.facilities を読む */
 export const fromMeshDataset = (dataset: string, origin: DataOrigin = {}): LoadMeshes => {
   const store = datasetStore(dataset, origin);
-  const followed = follow(store, (v: Version): MeshTable => {
+  const load = (v: Version): MeshTable => {
     const meshFiles = tableFiles(v, MESH_TABLE);
     if (!meshFiles) throw new Unavailable(`${MESH_TABLE} is missing`);
     // 施設の点の表は facilities を求められたときだけ読む。無いバージョンでも census と meshes は返す
@@ -433,6 +433,13 @@ export const fromMeshDataset = (dataset: string, origin: DataOrigin = {}): LoadM
         return rows.flat().map((r) => r.mesh_code);
       },
     };
-  });
+  };
+  const followed = follow(store, load, "latest", [
+    MESH_TABLE,
+    FACILITY_TABLE,
+    AGE_TABLE,
+    SMALL_AREA_TABLE,
+    CITY_TABLE,
+  ]);
   return async (waitUntil) => (await followed(waitUntil)).value;
 };

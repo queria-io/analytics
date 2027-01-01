@@ -1,0 +1,14 @@
+diff --git a/src/compressors.js b/src/compressors.js
+--- a/src/compressors.js
++++ b/src/compressors.js
+@@ -7,6 +7,9 @@
++// Reading Avro metadata in Workers must not instantiate Snappy WASM.
++let snappy
++
+ /** @type {import('hyparquet').Compressors} */
+ export const compressors = {
+-  SNAPPY: snappyUncompressor(), // loads wasm
++  SNAPPY: (input, length) => (snappy ??= snappyUncompressor())(input, length),
+   GZIP: (input, length) => gunzip(input, new Uint8Array(length)),
+   BROTLI: decompressBrotli,
+   ZSTD: input => decompressZstd(input),

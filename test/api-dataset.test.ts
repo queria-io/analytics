@@ -1,4 +1,4 @@
-import type { Store } from "@queria-io/fdl";
+import type { Store } from "../src/snapshot";
 import { describe, expect, it } from "vitest";
 
 import { assetSource, cachedStore, dataOriginOf, datasetStore } from "../src/api/dataset";
