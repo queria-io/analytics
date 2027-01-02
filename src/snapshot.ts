@@ -23,7 +23,8 @@ function safe(key: string) {
   );
   return key;
 }
-type Field = { name: string; "fdl:id": number };
+// Newer manifests omit fdl:id. The Iceberg schema always holds the column IDs.
+type Field = { name: string; "fdl:id"?: number };
 type Legacy = { path: string; bytes: number; rows: number; deletes?: Legacy };
 type Table = { name: string; schema?: { fields: Field[] }; "fdl:files"?: Legacy[] };
 type FileRef = {
@@ -35,6 +36,34 @@ type FileRef = {
   fields?: Field[];
 };
 
+// Storage without a version list still serves a commit it was pinned to. The SDK needs a list, so give it that one release.
+async function pinnedList(store: Store, commit: string) {
+  const text =
+    (await store.text("datapackage-" + commit + ".json")) ??
+    (await store.text("commits/" + commit + ".json"));
+  if (text === null) return null;
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  const hash =
+    "sha256:" + Array.from(new Uint8Array(digest), (x) => x.toString(16).padStart(2, "0")).join("");
+  const path = "datapackage-" + commit + ".json";
+  const release = { path, hash, "fdl:version": "0.0.0", "fdl:commit": commit };
+  const doc = JSON.parse(text);
+  if (doc["fdl:withdrawn"] !== undefined || doc["fdl:expired"] !== undefined)
+    throw new ExpiredError("version unavailable");
+  return JSON.stringify({
+    id: doc.id ?? doc["fdl:id"],
+    name: doc.name ?? "pinned",
+    resources: [release],
+  });
+}
+
+// The SDK reports a withdrawn version as a plain error. Callers drop what they hold only on ExpiredError.
+function withdrawn(error: unknown): never {
+  if (error instanceof Error && error.message.startsWith("version withdrawn"))
+    throw new ExpiredError(error.message);
+  throw error;
+}
+
 // SDK selects the version and enforces withdrawal. Keep legacy commit paths local to the store.
 async function release(store: Store, version: string) {
   const list = await store.text("datapackage.json");
@@ -43,16 +72,17 @@ async function release(store: Store, version: string) {
   const selected = await resolve(root, {
     version,
     fetch: async (url) => {
-      if (url === root + "datapackage.json")
-        return new Response(list, { status: list ? 200 : 404 });
+      if (url === root + "datapackage.json") {
+        const releases = list ?? (await pinnedList(store, version));
+        return new Response(releases, { status: releases ? 200 : 404 });
+      }
       const key = url.slice(root.length);
-      check(/^datapackage-[a-f0-9-]+\.json$/i.test(key));
-      const body =
-        (await store.text(key)) ??
-        (await store.text("commits/" + key.slice("datapackage-".length)));
+      // An old list has no dataset ID, so the SDK reads it from the manifest at the listed path.
+      check(/^(datapackage-|commits\/)[a-f0-9-]+\.json$/i.test(key));
+      const body = await store.text(key);
       return new Response(body, { status: body ? 200 : 404 });
     },
-  });
+  }).catch(withdrawn);
   const { commit, hash, id } = selected;
   const entry =
     list &&
@@ -93,13 +123,13 @@ async function snapshot(store: Store, commit: string, name: string, table: Table
   const [ns, t] = name.split(".");
   check(/^\w+\.\w+$/.test(name));
   const body = await store.text("rest/" + commit + "/v1/namespaces/" + ns + "/tables/" + t);
-  const fields = table.schema?.fields;
+  const listed = table.schema?.fields;
   if (body === null) {
     // Before catalog mirrors, a descriptor carried data and position-delete Parquet paths.
     const legacy = table["fdl:files"];
     check(Array.isArray(legacy));
     const ref = (f: Legacy) => ({ key: safe(f.path), rows: f.rows, bytes: f.bytes });
-    return legacy.map((f) => ({ ...ref(f), fields, deletes: f.deletes && ref(f.deletes) }));
+    return legacy.map((f) => ({ ...ref(f), fields: listed, deletes: f.deletes && ref(f.deletes) }));
   }
   const response = parseIcebergJson(body);
   const metadata = response.metadata as Parameters<
@@ -116,11 +146,14 @@ async function snapshot(store: Store, commit: string, name: string, table: Table
   const root = base.slice(0, -scope.length);
   const schema = metadata.schemas.find((s) => s["schema-id"] === metadata["current-schema-id"]);
   check(
-    fields &&
+    listed &&
       schema &&
-      fields.length === schema.fields.length &&
-      fields.every((f) => schema.fields.some((c) => c.id === f["fdl:id"] && c.name === f.name)),
+      listed.length === schema.fields.length &&
+      listed.every((f) =>
+        schema.fields.some((c) => c.name === f.name && (f["fdl:id"] ?? c.id) === c.id),
+      ),
   );
+  const fields = schema.fields.map((c) => ({ name: c.name, "fdl:id": c.id }));
   let budget = 32 * 1024 * 1024;
   let puffin: ArrayBuffer | undefined;
   const reader = async (url: string, length?: number) => {
