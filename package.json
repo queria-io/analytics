@@ -11,7 +11,7 @@
     "deploy:stg": "cf deploy --mode stg",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "check": "oxlint && oxfmt --check .",
+    "check": "node scripts/check-log-privacy.mjs && oxlint && oxfmt --check .",
     "fix": "oxlint --fix && oxfmt .",
     "build": "cf build",
     "index:build": "sdb build",

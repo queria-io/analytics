@@ -26,6 +26,7 @@ const DATA_GATEWAY = bindings.worker({
 const observability = {
   enabled: true,
   headSamplingRate: 1,
+  redactQueryString: true,
   logs: { invocationLogs: false },
   issues: { enabled: true },
 };
