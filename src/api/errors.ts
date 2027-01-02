@@ -5,12 +5,15 @@
 export const ERROR_STATUS = {
   invalid_request: 400,
   invalid_key: 401,
+  key_expired: 401,
   origin_not_allowed: 403,
   key_suspended: 403,
+  api_not_allowed: 403,
   not_found: 404,
   method_not_allowed: 405,
   payload_too_large: 413,
   rate_limited: 429,
+  quota_exceeded: 429,
   internal: 500,
 } as const;
 
