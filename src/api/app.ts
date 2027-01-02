@@ -144,7 +144,7 @@ export const apiApp = <E extends Env & { Bindings: ApiBindings }>(
     // and 415 when the Content-Type is missing or is not JSON
     if (err instanceof HTTPException && err.status === 415)
       return fail("invalid_request", "Send the body as JSON with Content-Type: application/json");
-    console.error(err);
+    console.error(err instanceof Unavailable ? "api: data unavailable" : "api: internal error");
     return fail("internal", err instanceof Unavailable ? "Cannot read the data" : "Server error");
   });
   app.notFound(() => fail("not_found", "No such endpoint"));
