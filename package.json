@@ -19,7 +19,7 @@
   },
   "dependencies": {
     "@hono/zod-openapi": "^1.6.3",
-    "@queria-io/fdl": "0.37.0",
+    "@queria-io/fdl": "0.42.0",
     "@queria-io/routes": "^0.4.0",
     "fzstd": "0.1.1",
     "hono": "^4.13.14",
